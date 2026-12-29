@@ -1,0 +1,329 @@
+// Модель проєкту. Усі розміри в метрах. Похідні числа (площа, лунки) не зберігаються.
+// Координати дитини теплиці відносні до теплиці, секції відносні до грядки.
+// Сезон є окремою сутністю: грядки спільні, секції належать сезону.
+import { rectPoly, clip, halfPlanes, round, overlapArea, contains, visibleAreas } from './geometry.js';
+import { layoutHoles, MIN_SPACING } from './planting.js';
+import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, PIPES, TANKS } from './catalog.js';
+
+export const SCHEMA = 2;
+export const MIN_SIZE = 0.1, MAX_SIZE = 1000;
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+export const WATER = { supply: null, minutes: 60, reserve: 10, headerD: 20 }; // supply: л/год, null = не задано
+export const DRIP = { every: 1, step: 0.2, flow: 1.5, side: 'start' }; // приклад стрічки 16 мм; змінюється в панелі
+export const same = m => [m, m, m, m];
+
+export function createProject({ name = 'Мій город', w = 20, h = 30, year = new Date().getFullYear() } = {}) {
+  const s = { id: uid(), year, name: String(year) };
+  return { app: 'garden-planner', schemaVersion: SCHEMA, id: uid(), name, plot: { w, h, base: 'soil', north: 0 },
+    layers: {}, water: { ...WATER }, mower: 0.4,
+    objects: [], sections: [], seasons: [s], activeSeasonId: s.id };
+}
+export const isRound = o => !!TYPES[o.type]?.round && o.shape !== 'cube';
+export const byId = (p, id) => p.objects.find(o => o.id === id) || p.sections.find(s => s.id === id) || null;
+export const isSection = o => !!o && 'bedId' in o;
+export const children = (p, id) => p.objects.filter(o => o.parentId === id);
+/** Єдина секція, що займає всю грядку: тоді грядку й посадку редагують разом. */
+export const wholeSection = (p, b) => { const l = sectionsOf(p, b.id); return l.length === 1 && l[0].w >= b.w - 1e-6 && l[0].h >= b.h - 1e-6 ? l[0] : null; };
+export const sectionsOf = (p, bedId, seasonId = p.activeSeasonId) =>
+  p.sections.filter(s => s.bedId === bedId && s.seasonId === seasonId);
+
+/** Початок системи координат, у якій лежить об'єкт. */
+export function origin(p, o) {
+  const up = isSection(o) ? byId(p, o.bedId) : o.parentId && byId(p, o.parentId);
+  if (!up) return { x: 0, y: 0 };
+  const u = origin(p, up);
+  return { x: u.x + up.x, y: u.y + up.y };
+}
+export function absRect(p, o) {
+  if (o.type === 'pipe') {
+    const xs = o.points.map(q => q[0]), ys = o.points.map(q => q[1]), x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  }
+  const u = origin(p, o);
+  return { x: u.x + o.x, y: u.y + o.y, w: o.w, h: o.h };
+}
+const freeName = (p, base) => {
+  const used = new Set(p.objects.map(o => o.name));
+  let i = 1; while (used.has(`${base} ${i}`)) i++;
+  return `${base} ${i}`;
+};
+/** Значення, властиві лише певному виду об'єкта. */
+const EXTRA = {
+  cover: () => ({ material: 'lawn' }), path: () => ({ material: 'grass' }), building: () => ({ kind: 'shed' }),
+  tree: () => ({ variety: '' }), bush: () => ({ variety: '' }), tank: () => ({ volume: 1000, shape: 'cube' }), sprinkler: () => ({ flow: 300 }),
+};
+export function addPipe(p, points, d = 25) {
+  const o = { id: uid(), type: 'pipe', parentId: null, name: freeName(p, 'Труба'), d, points: points.map(q => q.map(v => round(v))) };
+  p.objects.push(o); return o;
+}
+export function addObject(p, type, rect, name, extra) {
+  const o = { id: uid(), type, parentId: null, name: name || freeName(p, TYPES[type].name),
+    x: round(rect.x), y: round(rect.y), w: round(rect.w), h: round(rect.h), ...EXTRA[type]?.(), ...extra };
+  p.objects.push(o);
+  if (type === 'greenhouse') p.objects.forEach(b => reparent(p, b)); else reparent(p, o);
+  return o;
+}
+/** Те, що повністю лежить у теплиці, стає її вмістом; вийшло зовсім: відв'язується. */
+export function reparent(p, bed) {
+  if (!bed || !TYPES[bed.type]?.inHouse) return;
+  const r = absRect(p, bed), houses = p.objects.filter(o => o.type === 'greenhouse');
+  const cur = houses.find(g => g.id === bed.parentId);
+  if (cur && overlapArea(absRect(p, cur), r) > 0) return;
+  const g = houses.find(k => contains(absRect(p, k), r)) || null;
+  bed.parentId = g ? g.id : null;
+  const u = origin(p, bed);
+  bed.x = round(r.x - u.x); bed.y = round(r.y - u.y);
+}
+export function defaultsFor(cropId) {
+  const c = cropById(cropId);
+  return { rowSpacing: c.rowSpacing, holeSpacing: c.holeSpacing, margins: same(c.margin), color: c.color };
+}
+/** Найбільший вільний проміжок уздовж довгої сторони грядки. */
+export function freeSlot(p, bed) {
+  const along = bed.w >= bed.h, len = along ? bed.w : bed.h;
+  const used = sectionsOf(p, bed.id).map(s => along ? [s.x, s.x + s.w] : [s.y, s.y + s.h]).sort((a, b) => a[0] - b[0]);
+  let at = 0, best = [0, 0];
+  for (const [a, b] of [...used, [len, len]]) {
+    if (a - at > best[1] - best[0]) best = [at, a];
+    at = Math.max(at, b);
+  }
+  const size = round(best[1] - best[0]);
+  if (size < MIN_SIZE) return null;
+  return along ? { x: round(best[0]), y: 0, w: size, h: bed.h } : { x: 0, y: round(best[0]), w: bed.w, h: size };
+}
+export function addSection(p, bed, cropId = 'tomato', rect = freeSlot(p, bed), extra = {}) {
+  if (!rect) return null;
+  const s = { id: uid(), bedId: bed.id, seasonId: p.activeSeasonId, ...rect, cropId, customName: '', variety: '',
+    ...defaultsFor(cropId), plantsPerHole: 1, direction: bed.w >= bed.h ? 0 : 90, centered: true, offsetRow: 0, offsetHole: 0, drip: null, ...extra };
+  p.sections.push(s);
+  return s;
+}
+export function splitSection(p, s) {
+  const along = s.w >= s.h, k = along ? 'w' : 'h', half = round(s[k] / 2);
+  if (half < MIN_SIZE) return null;
+  const n = { ...s, id: uid(), margins: [...s.margins], drip: s.drip && { ...s.drip } };
+  n[along ? 'x' : 'y'] = round(s[along ? 'x' : 'y'] + half);
+  n[k] = round(s[k] - half); s[k] = half;
+  p.sections.push(n);
+  return n;
+}
+/** Задати абсолютний прямокутник об'єкта або секції, зберігши зміст узгодженим. */
+export function setRect(p, o, r) {
+  if (o.type === 'pipe') {
+    const b = absRect(p, o), dx = r.x - b.x, dy = r.y - b.y;
+    o.points = o.points.map(([x, y]) => [round(x + dx), round(y + dy)]); return;
+  }
+  const u = origin(p, o), old = { ...o };
+  o.w = round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, r.w))); o.h = round(Math.min(MAX_SIZE, Math.max(MIN_SIZE, r.h)));
+  o.x = round(r.x - u.x); o.y = round(r.y - u.y);
+  if (isSection(o)) {
+    const b = byId(p, o.bedId);
+    o.w = Math.min(o.w, b.w); o.h = Math.min(o.h, b.h);
+    o.x = round(Math.min(Math.max(0, o.x), b.w - o.w)); o.y = round(Math.min(Math.max(0, o.y), b.h - o.h));
+  } else if (o.w !== old.w || o.h !== old.h) {
+    if (o.type === 'bed') { // секції всіх сезонів змінюються пропорційно
+      const kx = o.w / old.w, ky = o.h / old.h;
+      for (const s of p.sections) if (s.bedId === o.id) {
+        const x2 = round((s.x + s.w) * kx), y2 = round((s.y + s.h) * ky);
+        s.x = round(s.x * kx); s.y = round(s.y * ky); s.w = round(x2 - s.x); s.h = round(y2 - s.y);
+      }
+    } else if (o.type === 'greenhouse') for (const c of children(p, o.id)) { // вміст теплиці лишається на місці
+      c.x = round(c.x + old.x - o.x); c.y = round(c.y + old.y - o.y);
+    }
+  }
+}
+/** Круг задається центром і діаметром. */
+export function setCircle(p, o, { cx, cy, d }) {
+  const r = absRect(p, o), D = Math.max(MIN_SIZE, d ?? r.w), x = cx ?? r.x + r.w / 2, y = cy ?? r.y + r.h / 2;
+  setRect(p, o, { x: x - D / 2, y: y - D / 2, w: D, h: D });
+}
+/** Поворот на 90° за годинниковою стрілкою навколо центра разом із вмістом. */
+export function rotate90(p, o) {
+  const H = o.h;
+  const turn = (k, parentH) => { const { x, y, w, h } = k; k.x = round(parentH - y - h); k.y = x; k.w = h; k.h = w; };
+  const spin = (bed, bh) => p.sections.forEach(s => { if (s.bedId === bed.id) { turn(s, bh); s.direction = (s.direction + 90) % 180; const [t, r, b, l] = s.margins; s.margins = [l, t, r, b]; } });
+  if (o.type === 'bed') spin(o, H);
+  else for (const c of children(p, o.id)) { const ch = c.h; turn(c, H); spin(c, ch); }
+  const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+  [o.w, o.h] = [o.h, o.w];
+  o.x = round(cx - o.w / 2, 2); o.y = round(cy - o.h / 2, 2);
+}
+export function removeItem(p, id) {
+  const ids = new Set([id, ...children(p, id).map(c => c.id)]);
+  p.objects = p.objects.filter(o => !ids.has(o.id));
+  p.sections = p.sections.filter(s => !ids.has(s.id) && !ids.has(s.bedId));
+}
+export function duplicate(p, o) {
+  const copy = (src, patch) => {
+    const n = { ...src, id: uid(), name: freeName(p, src.name.replace(/ \d+$/, '') || TYPES[src.type].name), ...patch };
+    if (n.points) n.points = n.points.map(([x, y]) => [round(x + 0.5), round(y + 0.5)]);
+    p.objects.push(n);
+    p.sections.filter(s => s.bedId === src.id).forEach(s => p.sections.push({ ...structuredClone(s), id: uid(), bedId: n.id }));
+    return n;
+  };
+  const kids = children(p, o.id);
+  const n = copy(o, o.points ? {} : o.w >= o.h ? { y: round(o.y + o.h + 0.5) } : { x: round(o.x + o.w + 0.5) });
+  kids.forEach(k => copy(k, { parentId: n.id }));
+  reparent(p, n);
+  return n;
+}
+export function addSeason(p, year, copyFrom) {
+  const s = { id: uid(), year, name: String(year) };
+  p.seasons.push(s);
+  if (copyFrom) p.sections.filter(k => k.seasonId === copyFrom).forEach(k => p.sections.push({ ...structuredClone(k), id: uid(), seasonId: s.id }));
+  p.activeSeasonId = s.id;
+  return s;
+}
+
+const cache = new Map();
+/** Розкладка лунок секції в координатах грядки. Контур обрізається грядкою. */
+export function layoutOf(p, s) {
+  const b = byId(p, s.bedId);
+  const key = [b.w, b.h, s.x, s.y, s.w, s.h, s.rowSpacing, s.holeSpacing, s.plantsPerHole, ...s.margins, s.direction, s.centered, s.offsetRow, s.offsetHole].join();
+  const hit = cache.get(s.id);
+  if (hit?.key === key) return hit.value;
+  const x = Math.max(0, s.x), y = Math.max(0, s.y), w = Math.min(b.w, s.x + s.w) - x, h = Math.min(b.h, s.y + s.h) - y;
+  const value = layoutHoles(w > 0 && h > 0 ? rectPoly(x, y, w, h) : [], { ...s, margin: s.margins });
+  if (cache.size > 5000) cache.clear();
+  cache.set(s.id, { key, value });
+  return value;
+}
+export const cropName = s => s.cropId === 'custom' ? s.customName || 'Інша культура' : cropById(s.cropId).name;
+export const label = s => cropName(s) + (s.variety ? `, ${s.variety}` : '');
+
+/**
+ * Поверхні без подвійного підрахунку: основа, покриття, доріжки, а зверху грядки й споруди.
+ * Дерева й кущі площу не зменшують. Круглі бочки віднімаються як круги.
+ */
+export function surfaces(p) {
+  const pick = t => p.objects.filter(o => o.type === t);
+  const covers = pick('cover'), paths = pick('path'), solid = [...pick('greenhouse'), ...pick('building'), ...pick('bed'), ...pick('tank').filter(o => !isRound(o))], inHouse = pick('path').filter(o => o.parentId);
+  const open = paths.filter(o => !o.parentId), bounds = { x: 0, y: 0, ...p.plot };
+  // доріжка всередині теплиці лежить поверх теплиці, але під грядками
+  const order = [null, ...covers, ...open, ...pick('greenhouse'), ...inHouse, ...solid.filter(o => o.type !== 'greenhouse')];
+  const rects = order.map(o => o ? absRect(p, o) : bounds), a = visibleAreas(rects, bounds);
+  for (const t of pick('tank').filter(isRound)) {
+    const r = absRect(p, t), x = r.x + r.w / 2, y = r.y + r.h / 2;
+    for (let i = rects.length - 1; i >= 0; i--) { const q = rects[i]; if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h) { a[i] = Math.max(0, a[i] - Math.PI * r.w * r.w / 4); break; } }
+  }
+  const rows = order.map((o, i) => ({ id: o?.id || null, type: o?.type || 'base', name: o?.name || 'Решта ділянки', material: o ? o.material : p.plot.base, area: a[i] }))
+    .filter(r => ['base', 'cover', 'path'].includes(r.type));
+  const mow = rows.filter(r => MATERIALS[r.material].mow && r.area > 1e-6), sum = l => l.reduce((s, r) => s + r.area, 0);
+  const lawn = sum(mow.filter(r => r.type !== 'path')), path = sum(mow.filter(r => r.type === 'path'));
+  return { rows, mow, lawn, path, total: lawn + path, distance: (lawn + path) / p.mower };
+}
+
+export function stats(p, bedFilter = () => true) {
+  const beds = p.objects.filter(o => o.type === 'bed' && bedFilter(o)), rows = new Map();
+  const t = { beds: beds.length, bedArea: 0, houses: p.objects.filter(o => o.type === 'greenhouse').length, sections: 0, holes: 0, plants: 0 };
+  for (const b of beds) {
+    t.bedArea += b.w * b.h;
+    for (const s of sectionsOf(p, b.id)) {
+      const l = layoutOf(p, s), k = label(s), r = rows.get(k) || { name: k, color: s.color, holes: 0, plants: 0 };
+      r.holes += l.holes; r.plants += l.plants; rows.set(k, r);
+      t.sections++; t.holes += l.holes; t.plants += l.plants;
+    }
+  }
+  t.crops = [...rows.values()].sort((a, b) => b.plants - a.plants);
+  return t;
+}
+export function warnings(p) {
+  const out = [], plot = { x: 0, y: 0, ...p.plot }, R = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
+  const beds = p.objects.filter(o => o.type === 'bed'), houses = p.objects.filter(o => o.type === 'greenhouse');
+  for (const o of p.objects) if (!contains(plot, R.get(o.id))) out.push({ id: o.id, text: `${o.name}: виходить за межі ділянки` });
+  const pairs = (list, f) => list.forEach((a, i) => list.slice(i + 1).forEach(b => f(a, b)));
+  const cross = (a, b) => { if (overlapArea(R.get(a.id), R.get(b.id))) out.push({ id: a.id, text: `${a.name} накладається на «${b.name}»` }); };
+  pairs(beds, cross); pairs(houses, cross);
+  for (const g of houses) for (const b of beds)
+    if (overlapArea(R.get(g.id), R.get(b.id)) && !contains(R.get(g.id), R.get(b.id))) out.push({ id: b.id, text: `${b.name}: виходить за стіну теплиці «${g.name}»` });
+  const builds = p.objects.filter(o => o.type === 'building'), plants = p.objects.filter(o => ['tree', 'bush'].includes(o.type));
+  pairs(builds, cross); for (const b of builds) for (const o of [...beds, ...houses]) cross(o, b);
+  pairs(plants, (a, b) => {
+    const A = R.get(a.id), B = R.get(b.id), gap = Math.hypot(A.x + A.w / 2 - B.x - B.w / 2, A.y + A.h / 2 - B.y - B.h / 2) - A.w / 2 - B.w / 2;
+    if (gap < -0.01) out.push({ id: a.id, text: `${a.name} і ${b.name}: крони перекриваються на ${round(-gap, 1).toLocaleString('uk-UA')} м` });
+  });
+  for (const t of plants) for (const b of builds) {
+    const A = R.get(t.id), B = R.get(b.id), x = A.x + A.w / 2, y = A.y + A.h / 2;
+    if (Math.hypot(x - Math.max(B.x, Math.min(x, B.x + B.w)), y - Math.max(B.y, Math.min(y, B.y + B.h))) < A.w / 2 - 0.01) out.push({ id: t.id, text: `${t.name}: крона заходить на «${b.name}»` });
+  }
+  for (const b of beds) {
+    const list = sectionsOf(p, b.id);
+    pairs(list, (a, c) => { if (overlapArea(a, c)) out.push({ id: a.id, text: `${b.name}: секції «${label(a)}» і «${label(c)}» накладаються, рослини пораховано двічі` }); });
+    for (const s of list) if (!layoutOf(p, s).holes) out.push({ id: s.id, text: `${b.name}, ${label(s)}: відступ більший за секцію, лунки не вміщаються` });
+  }
+  return out;
+}
+
+/** Перевірити файл і повернути чистий проєкт. Кидає Error зі зрозумілим текстом. */
+export function parseProject(input) {
+  let d = input;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch { throw new Error('Це не JSON-файл або він пошкоджений.'); } }
+  if (!d || d.app !== 'garden-planner') throw new Error('Це не файл планувальника городу.');
+  if (!(d.schemaVersion >= 1)) throw new Error('У файлі немає версії формату.');
+  if (d.schemaVersion > SCHEMA) throw new Error('Файл створено новішою версією планувальника.');
+  const bad = what => { throw new Error(`Файл пошкоджений: ${what}.`); };
+  const num = (v, lo, hi, what) => typeof v === 'number' && v >= lo && v <= hi ? v : bad(what);
+  const str = (v, def = '') => typeof v === 'string' ? v.slice(0, 200) : def;
+  const arr = (v, what) => Array.isArray(v) ? v : bad(what);
+  const seen = new Set();
+  const id = v => { if (typeof v !== 'string' || !/^[\w-]{1,64}$/.test(v) || seen.has(v)) bad('неправильний або повторний id'); seen.add(v); return v; };
+  const rect = (o, w) => ({ x: num(o.x, -1e4, 1e4, w), y: num(o.y, -1e4, 1e4, w), w: num(o.w, 1e-3, MAX_SIZE, w), h: num(o.h, 1e-3, MAX_SIZE, w) });
+  const one = (v, set, def) => Object.hasOwn(set, v) ? v : def;
+  const obj = v => v && typeof v === 'object' ? v : {};
+  const plot = { w: num(d.plot?.w, 1, MAX_SIZE, 'розмір ділянки'), h: num(d.plot?.h, 1, MAX_SIZE, 'розмір ділянки'), base: one(d.plot.base, MATERIALS, 'soil'), north: num(d.plot.north ?? 0, 0, 360, 'північ') };
+  const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
+  if (!seasons.length) bad('немає сезонів');
+  const objects = arr(d.objects, "немає об'єктів").map(o => {
+    if (!Object.hasOwn(TYPES, o?.type)) bad("невідомий тип об'єкта");
+    const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
+    if (o.type === 'pipe') {
+      const pts = arr(o.points, w); if (pts.length < 2 || pts.length > 500) bad(w);
+      return { ...n, d: PIPES.includes(o.d) ? o.d : 25, points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
+    }
+    Object.assign(n, rect(o, w));
+    if (o.type === 'cover' || o.type === 'path') n.material = one(o.material, MATERIALS, 'lawn');
+    if (o.type === 'building') n.kind = one(o.kind, BUILDINGS, 'other');
+    if (o.type === 'tree' || o.type === 'bush') n.variety = str(o.variety);
+    if (o.type === 'tank') { n.volume = num(o.volume, 0, 1e6, "об'єм бака"); n.shape = one(o.shape, TANKS, 'round'); }
+    if (o.type === 'sprinkler') n.flow = num(o.flow, 0, 1e5, 'витрата дощувача');
+    return n;
+  });
+  const houses = new Set(objects.filter(o => o.type === 'greenhouse').map(o => o.id)), beds = new Set(objects.filter(o => o.type === 'bed').map(o => o.id));
+  for (const o of objects) if (o.parentId !== null && (!TYPES[o.type].inHouse || !houses.has(o.parentId))) bad("неправильна вкладеність об'єктів");
+  const sIds = new Set(seasons.map(s => s.id));
+  const sections = arr(d.sections, 'немає секцій').map(s => {
+    if (!beds.has(s?.bedId) || !sIds.has(s.seasonId)) bad('секція без грядки або сезону');
+    const n = num(s.plantsPerHole, 1, 100, 'рослин у лунці');
+    if (!Number.isInteger(n)) bad('рослин у лунці');
+    return { id: id(s.id), bedId: s.bedId, seasonId: s.seasonId, ...rect(s, 'розміри секції'),
+      cropId: CROPS.some(c => c.id === s.cropId) ? s.cropId : 'custom', customName: str(s.customName), variety: str(s.variety),
+      rowSpacing: num(s.rowSpacing, MIN_SPACING, 100, 'крок рядів'), holeSpacing: num(s.holeSpacing, MIN_SPACING, 100, 'крок лунок'),
+      margins: (d.schemaVersion === 1 ? same(s.margin) : arr(s.margins, 'відступи').length === 4 ? s.margins : bad('відступи')).map(m => num(m, 0, 100, 'відступ')),
+      drip: s.drip ? { every: Math.round(num(s.drip.every, 1, 20, 'полив')), step: num(s.drip.step, 0.05, 10, 'полив'), flow: num(s.drip.flow, 0, 1000, 'полив'), side: s.drip.side === 'end' ? 'end' : 'start' } : null,
+      color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : cropById(s.cropId).color,
+      plantsPerHole: n, direction: num(s.direction ?? 0, -360, 360, 'напрямок рядів'), centered: !!s.centered,
+      offsetRow: num(s.offsetRow ?? 0, -100, 100, 'зсув рядів'), offsetHole: num(s.offsetHole ?? 0, -100, 100, 'зсув лунок') };
+  });
+  const L = obj(d.layers), W = { ...WATER, ...obj(d.water) };
+  const layers = Object.fromEntries(Object.keys(LAYERS).filter(k => L[k]).map(k => [k, { hide: !!L[k].hide, lock: !!L[k].lock }]));
+  const water = { supply: W.supply === null ? null : num(W.supply, 1, 1e6, 'подача води'), minutes: num(W.minutes, 1, 1440, 'тривалість поливу'), reserve: num(W.reserve, 0, 100, 'запас'), headerD: PIPES.includes(W.headerD) ? W.headerD : 20 };
+  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), objects, sections, seasons,
+    activeSeasonId: sIds.has(d.activeSeasonId) ? d.activeSeasonId : seasons[0].id };
+}
+
+export function sampleProject() {
+  const p = createProject({ name: 'Моя ділянка', w: 20, h: 25, year: 2027 });
+  const add = (type, x, y, w, h, name, extra) => addObject(p, type, { x, y, w, h }, name, extra);
+  add('cover', 1, 1, 10, 9.5, 'Фруктовий сад'); add('cover', 0, 20, 5, 5, 'Газон');
+  add('path', 11.5, 0, 1, 25, 'Доріжка вздовж', { material: 'gravel' }); add('path', 0, 11, 20, 1, 'Доріжка впоперек', { material: 'gravel' });
+  [['Яблуня', 3.1, 3.3, 3.4], ['Вишня', 8.3, 3.3, 3.2], ['Груша', 3.1, 8, 3.2], ['Слива', 8.5, 8, 2.9]].forEach(([n, x, y, d]) => add('tree', x - d / 2, y - d / 2, d, d, n));
+  add('bush', 13.05, 2.45, 1.3, 1.3, 'Лохина'); add('bush', 13.05, 4.35, 1.3, 1.3, 'Смородина');
+  add('greenhouse', 15, 0, 4, 12, 'Теплиця');
+  const bed = (x, y, w, h, name, crop, row, hole, m, extra) => addSection(p, add('bed', x, y, w, h, name), crop, undefined, { rowSpacing: row, holeSpacing: hole, margins: same(m), ...extra });
+  bed(15.3, 0.4, 1.3, 11.2, 'Томати', 'tomato', 0.7, 0.5, 0.25, { variety: 'високорослий' }); bed(17, 0.4, 1.4, 11.2, 'Огірки', 'cucumber', 0.8, 0.4, 0.25);
+  bed(1, 13, 2.5, 10.5, 'Томати', 'tomato', 0.6, 0.5, 0.25, { variety: 'низькорослий' }); bed(4.1, 13, 2.5, 10.5, 'Батат', 'batat', 0.7, 0.35, 0.25);
+  bed(7.5, 13, 2.5, 10.5, 'Перець', 'pepper', 0.5, 0.4, 0.25); bed(13.5, 15, 2.2, 8.5, 'Картопля', 'potato', 0.7, 0.35, 0.18); bed(16.3, 15, 2.2, 8.5, 'Полуниця', 'strawberry', 0.35, 0.35, 0.2);
+  add('tank', 10.4, 12.1, 1, 1.2, 'Єврокуб 1'); add('tank', 13.4, 12.4, 1, 1.2, 'Єврокуб 2'); add('note', 4.2, 12.1, 2.3, 0.8, 'Батат');
+  return p;
+}

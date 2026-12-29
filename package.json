@@ -1,0 +1,2 @@
+{ "name": "garden-planner", "version": "0.1.0", "private": true, "type": "module",
+  "scripts": { "test": "node --test test/*.test.js", "start": "npx http-server -c-1 ." } }
