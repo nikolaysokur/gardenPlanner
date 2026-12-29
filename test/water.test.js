@@ -13,8 +13,8 @@ test('грядка 4 × 1, два ряди: 8 м стрічки, 40 крапел
 test('перелік із ручною трубою, запасом і зонами', () => {
   const { p } = mk(); M.addObject(p, 'tank', { x: 0, y: 0, w: 1, h: 1 }); M.addPipe(p, [[.5, .5], [.5, 5.25], [5, 5.25]], 25);
   p.water.reserve = 10; p.water.supply = 50; const t = irrigation(p);
-  assert.equal(t.dry.length, 0); assert.equal(got(t, 'Крапельна'), '9 м'); assert.equal(got(t, 'Труба 25'), '11 м'); assert.equal(got(t, 'Стартові'), '2 шт.'); assert.equal(got(t, 'Кутики'), '1 шт.');
-  assert.equal(got(t, 'З’єдн'), '1 шт.'); assert.equal(got(t, 'Заглушки для труб'), '1 шт.'); assert.equal(got(t, 'Підкл'), '1 шт.'); assert.equal(got(t, 'Трійники'), undefined);
+  assert.equal(t.dry.length, 0); assert.equal(got(t, 'Крапельна'), '9 м'); assert.equal(got(t, 'Труба ПЕ 25'), '11 м'); assert.equal(got(t, 'Стартовий'), '2 шт.'); assert.equal(got(t, 'Кутик затискний 25'), '2 шт.');
+  assert.equal(got(t, 'Муфта затискна перехідна 25×20'), '1 шт.'); assert.equal(got(t, 'Заглушка затискна 20'), '1 шт.'); assert.equal(got(t, 'Перехідник для єврокуба S60×6 × 3/4" ЗР'), '1 шт.'); assert.equal(got(t, 'Муфта затискна 25 × 3/4" ВР'), '1 шт.'); assert.equal(got(t, 'Трійник'), undefined);
   assert.equal(t.zones, 2); assert.equal(t.water, 60); assert.equal(t.volume, 1000);
 });
 test('непід’єднана грядка суха; труба без джерела не рятує', () => {

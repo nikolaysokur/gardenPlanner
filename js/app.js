@@ -1,6 +1,7 @@
 import * as M from './model.js';
 import { round, lineLength, nearest, segments, dist, rectPoly } from './geometry.js';
-import { CROPS, SOURCES, cropById, TYPES, PRESETS, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, FRUIT, fruitByName, PIPES, TANKS } from './catalog.js';
+import { CROPS, SOURCES, cropById, TYPES, PRESETS, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, FRUIT, fruitByName, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
+import { pipeLabel, defThread, emitOf, partName } from './plumbing.js';
 import { store, saveFile } from './storage.js';
 import { irrigation, autoRoute, dripOf } from './water.js';
 import { draw, handles, knots, corners, readColors, nf } from './render.js';
@@ -21,14 +22,17 @@ let undo = [], redo = [], autosave = true, dirty = false, frame = 0, timer = 0;
 let hand = false; const grid = () => $('snapon').checked ? +$('snap').value : 0;
 let trace = null, tab = 'plan', shaping = false; // trace: труба або рулетка; shaping: тягнемо кути ділянки
 let multi = [], zone = null, band = null, framing = false, stamp = null; // вибрані рамкою, площа рамки, рамка під час малювання, інструмент, посадка по одному
-const clearModes = () => { multi = []; zone = band = null; framing = false; stamp = null; };
+const clearModes = () => { multi = []; zone = band = null; framing = false; stamp = null; joint = null; };
 const setGroup = ids => { multi = M.topIds(P, ids); };
 let gar = { name: 'Яблуня', stagger: false }; const garSet = n => { const k = FRUIT.find(q => q.name === n); Object.assign(gar, { name: n, type: k.type, row: k.row, step: k.step, d: k.d, edge: round(k.d / 2) }); }; garSet('Яблуня');
 const get = () => M.byId(P, sel);
 /** Посадка, яку редагує панель: вибрана секція або єдина секція вибраної грядки. */
 const plant = () => { const o = get(); return !o ? null : M.isSection(o) ? o : o.type === 'bed' ? M.wholeSection(P, o) : null; };
 const layerOf = o => P.layers[TYPES[M.isSection(o) ? 'bed' : o.type].layer] || {};
-const free = o => !layerOf(o).hide && !layerOf(o).lock;
+const isWater = o => !M.isSection(o) && TYPES[o.type].layer === 'water';
+let mode = 'plan', joint = null; // розділ (план або водопровід) і вибраний вузол труб [x, y]
+const free = o => !layerOf(o).hide && !layerOf(o).lock && (mode === 'plan' || isWater(o) || M.isSection(o) || o.type === 'bed');
+const still = o => mode === 'water' && !isWater(o); // у водопроводі грядку вибирають заради поливу, але не рухають
 const gap = () => touch ? 13 : 0;
 
 /* ---------- стан та історія ---------- */
@@ -72,7 +76,7 @@ function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; c
 /* ---------- вигляд ---------- */
 function paint() {
   if (!W || !P) return;
-  draw(ctx, { p: P, v: view, W, H, dpr: devicePixelRatio || 1, sel: get(), gap: gap(), trace, shaping: shaping && !sel, multi, band: band || zone, ghost: stamp?.at && { ...stamp.at, d: stamp.d }, grid: $('grid').checked, moving: !!drag?.moved && drag.mode !== 'pan', drip: tab === 'water' && !sel ? null : n => sel && (n.id === sel || n.o.id === sel) });
+  draw(ctx, { p: P, v: view, W, H, dpr: devicePixelRatio || 1, sel: get(), gap: gap(), trace, shaping: shaping && !sel, multi, plumb: mode === 'water', joint, band: band || zone, ghost: stamp?.at && { ...stamp.at, d: stamp.d }, grid: $('grid').checked, moving: !!drag?.moved && drag.mode !== 'pan', drip: mode === 'water' || tab === 'water' && !sel ? null : n => sel && (n.id === sel || n.o.id === sel) });
   cv.dataset.view = `${view.x},${view.y},${view.s}`; $('north').lastElementChild.style.transform = `rotate(${P.plot.north}deg)`;
   $('chip').textContent = `${P.plot.outline ? `${nf(M.plotArea(P) / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`} · план зверху`; $('chip').hidden = !!trace;
   $('pipebar').hidden = !trace && !stamp; $('frame').setAttribute('aria-pressed', String(framing)); $('pick').setAttribute('aria-pressed', String(!hand && !trace && !framing && !stamp));
@@ -115,11 +119,11 @@ const inside = (o, w) => {
   const r = M.absRect(P, o); return w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h; };
 function hit(w) {
   const rev = [...P.objects].reverse().filter(o => free(o) && inside(o, w));
-  for (const t of ['note', 'tap', 'sprinkler', 'tank', 'pipe', 'bush', 'tree', 'bed', 'building', 'path', 'greenhouse', 'cover']) { const o = rev.find(k => k.type === t); if (o) return o; }
+  for (const t of ['note', 'part', 'tap', 'sprinkler', 'tank', 'pipe', 'bush', 'tree', 'bed', 'building', 'path', 'greenhouse', 'cover']) { const o = rev.find(k => k.type === t); if (o) return o; }
   return null;
 }
 function hitHandle(q) {
-  const o = get(); if (!o || !free(o)) return null;
+  const o = get(); if (!o || !free(o) || o.type === 'part' || still(o)) return null;
   if (o.type === 'pipe') { const k = knots(o, view).map(h => ({ ...h, d: Math.hypot(h.x - q.x, h.y - q.y) })).sort((a, b) => a.d - b.d || (a.mid ? 1 : -1))[0]; return k.d <= (touch ? 22 : 10) ? { ...k, knot: true, kx: 1, ky: 1 } : null; }
   const r = M.absRect(P, o), w = world(q), lim = touch ? 24 : 10;
   const best = handles(r, view, gap()).map(h => ({ ...h, d: Math.hypot(h.x - q.x, h.y - q.y) })).sort((a, b) => a.d - b.d)[0];
@@ -168,7 +172,7 @@ function setStamp(s) { setHand(false); trace = null; shaping = false; sel = null
 const framed = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
 /** Дерева, кущі й дрібниці досить накрити серединою, решту треба обвести повністю. */
 const inBand = r => P.objects.filter(o => {
-  if (!free(o)) return false; const k = M.absRect(P, o), x = k.x + k.w / 2, y = k.y + k.h / 2;
+  if (!free(o) || still(o)) return false; const k = M.absRect(P, o), x = k.x + k.w / 2, y = k.y + k.h / 2;
   return M.isRound(o) || ['tank', 'note'].includes(o.type) ? x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h : k.x >= r.x - .05 && k.y >= r.y - .05 && k.x + k.w <= r.x + r.w + .05 && k.y + k.h <= r.y + r.h + .05;
 }).map(o => o.id);
 function endFrame(b) {
@@ -181,7 +185,7 @@ const plantArea = () => zone || (get()?.type === 'cover' ? M.absRect(P, get()) :
 function endTrace(ok) {
   if (trace?.ruler) return setRuler(ok);
   const t = trace; trace = null; cv.style.cursor = '';
-  if (ok && t?.pts.length > 1) { edit(() => { sel = M.addPipe(P, t.pts).id; }); select(sel); } else refresh();
+  if (ok && t?.pts.length > 1) { edit(() => { sel = M.addPipe(P, t.pts, PIPE_KINDS[t.kind || 'pe'].d, { kind: t.kind || 'pe' }).id; }); select(sel); } else refresh();
 }
 const pick2 = (a, b, size) => a.edge >= b.edge && (a.edge > b.edge || a.d <= b.d || !a.edge) ? a.v : b.v - size;
 function moveDrag(q) {
@@ -246,17 +250,18 @@ cv.addEventListener('pointerdown', e => {
     pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: view.s, w: world({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) }; return;
   }
   if (pts.size > 2) return;
-  const corner = e.button === 0 && shaping && !hand && !trace && hitCorner(q), w = world(q), h = e.button === 0 && !trace && !hand && !shaping && hitHandle(q); let mode = 'pan', o = get();
+  const corner = e.button === 0 && shaping && !hand && !trace && hitCorner(q), w = world(q), h = e.button === 0 && !trace && !hand && !shaping && hitHandle(q); let mode2 = 'pan', o = get();
   const top = e.button === 0 && !hand && !trace && !shaping && !stamp ? hit(w) : null, mine = top && (multi.includes(top.id) || multi.includes(top.parentId));
-  if (corner) mode = 'corner'; else if (e.button === 0 && !hand && !trace && !shaping && !stamp && (framing || e.shiftKey)) mode = 'frame'; else if (mine) mode = 'group'; else if (stamp) mode = 'pan'; else if (trace?.ruler && !touch && !hand && e.button === 0) mode = 'measure';
-  else if (h) mode = 'resize';
+  if (corner) mode2 = 'corner'; else if (e.button === 0 && !hand && !trace && !shaping && !stamp && (framing || e.shiftKey)) mode2 = 'frame'; else if (mine) mode2 = 'group'; else if (stamp) mode2 = 'pan'; else if (trace?.ruler && !touch && !hand && e.button === 0) mode2 = 'measure';
+  else if (h) mode2 = 'resize';
   else if (e.button === 0 && !trace && !hand && !shaping) {
     if (o && !free(o)) o = null;
-    if (o && M.isSection(o) && inside(o, w)) { const b = M.byId(P, o.bedId); if (o.w >= b.w && o.h >= b.h) o = b; mode = 'move'; }
-    else if (o && !M.isSection(o) && inside(o, w) && (o.type === 'bed' || hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode = 'move';
-    else if (!touch && (o = hit(w)) && o.type !== 'cover') mode = 'move'; // газон спершу вибирають, інакше не посунути план
+    if (o && M.isSection(o) && inside(o, w)) { const b = M.byId(P, o.bedId); if (o.w >= b.w && o.h >= b.h) o = b; mode2 = 'move'; }
+    else if (o && !M.isSection(o) && inside(o, w) && (o.type === 'bed' || hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode2 = 'move';
+    else if (!touch && (o = hit(w)) && o.type !== 'cover') mode2 = 'move'; // газон спершу вибирають, інакше не посунути план
   }
-  drag = { mode, at: q, view: { ...view }, moved: false, corner, at0: corner && [view.x + corner.x / view.s, view.y + corner.y / view.s], start: mode === 'measure' && rulerPoint(q), handle: h, id: o?.id, rect: o && M.absRect(P, o), before: JSON.stringify(P) };
+  if (mode2 === 'move' && still(o)) mode2 = 'pan';
+  drag = { mode: mode2, at: q, view: { ...view }, moved: false, corner, at0: corner && [view.x + corner.x / view.s, view.y + corner.y / view.s], start: mode2 === 'measure' && rulerPoint(q), handle: h, id: o?.id, rect: o && M.absRect(P, o), before: JSON.stringify(P) };
 });
 cv.addEventListener('pointermove', e => {
   const q = pos(e);
@@ -291,6 +296,11 @@ function up(e) {
   if (d?.mode === 'measure' && d.moved) { if (trace) trace.done = true; return; }
   if (!d || d.moved || cancel || d.handle) return;
   if (hand || shaping) return;
+  if (stamp?.part) {
+    const c = snapPoint(d.at), kind = stamp.part, L = irrigation(P).pipes.filter(n => segments(n.pts).some(([a, b]) => dist(c, nearest(c, a, b)) < .16)); let id;
+    edit(() => { id = M.addObject(P, 'part', { x: c[0] - .15, y: c[1] - .15, w: .3, h: .3 }, kind === 'fit' ? 'Фітинг' : PARTS[kind].name, { kind, size: defThread(L.length ? Math.max(...L.map(n => n.o.d)) : 25) }).id; });
+    if (!L.length) toast('Поставте на трубу: торкніться самої труби або її кінця'); return select(id);
+  }
   if (stamp) { const w = world(d.at); edit(() => M.addPlant(P, stamp, [w.x, w.y].map(v => round(v, 2)))); stamp.n++; if (!touch) stamp.at = null; return refresh(); }
   if (d.mode === 'frame') { const o = hit(world(d.at)); return o ? toggleIn(o.id) : undefined; } // дотик додає або прибирає об'єкт
   if (trace) {
@@ -300,7 +310,9 @@ function up(e) {
     if (last && dist(last, c) < .03) return trace.pts.length > 1 ? endTrace(true) : undefined; // дотик по тій самій точці завершує
     trace.pts.push(c); return refresh(false);
   }
-  const w = world(d.at), o = hit(w), cur = get(), curBed = cur && (cur.bedId || cur.id);
+  const w = world(d.at), o = hit(w), cur = get(), J = mode === 'water' && (!o || !['part', 'tap', 'tank'].includes(o.type)) && irrigation(P).joints.filter(j => !j.part).map(j => ({ j, d: dist(j.at, [w.x, w.y]) * view.s })).sort((a, b) => a.d - b.d)[0];
+  if (J && J.d < (touch ? 20 : 11)) { select(null); joint = J.j.at; return refresh(); }
+  const curBed = cur && (cur.bedId || cur.id);
   if (o && o.type === 'bed' && curBed === o.id && !M.wholeSection(P, o)) { // другий дотик по грядці вибирає секцію
     const s = M.sectionsOf(P, o.id).reverse().find(k => inside(k, w)); return select(s && s.id !== sel ? s.id : o.id);
   }
@@ -311,7 +323,11 @@ cv.addEventListener('wheel', e => { e.preventDefault(); const q = pos(e); zoom(M
 
 /* ---------- дії ---------- */
 function setHand(v) { hand = v; if (v) { framing = false; stamp = null; } if (trace?.ruler) trace = null; $('hand').setAttribute('aria-pressed', String(v)); $('pick').setAttribute('aria-pressed', String(!v)); }
+function setMode(m) { select(null); $('left').classList.toggle('plumb', m === 'water'); trace = null; mode = m; tab = m === 'water' ? 'water' : 'plan'; if (P.layers.water && m === 'water') edit(() => { delete P.layers.water; }); refresh(); }
 function add(key) {
+  const [head2, kind] = key.split(':');
+  if (head2 === 'part') { if (stamp?.part === kind) return setStamp(null); setStamp({ name: PARTS[kind].name, d: .3 }); stamp.part = kind; return refresh(); }
+  if (head2 === 'pipe' && kind) { const same = trace?.kind === kind; setHand(false); shaping = false; clearModes(); sel = null; trace = same ? null : { kind, pts: [], cur: null }; return refresh(); }
   const preset = PRESETS[key], type = preset?.type || key;
   setHand(false); shaping = false; if (preset?.stamp) return stamp?.name === preset.name ? setStamp(null) : setStamp(FRUIT.find(k => k.name === preset.name)); clearModes();
   const T = TYPES[type]; if (P.layers[T.layer]) edit(() => { delete P.layers[T.layer]; }); // щоб новий об'єкт було видно
@@ -390,7 +406,7 @@ const actions = {
   dup: () => { edit(() => { sel = M.duplicate(P, get()).id; }); select(sel); },
   del: () => { const o = get(), up = M.isSection(o) ? o.bedId : null; edit(() => M.removeItem(P, o.id)); select(up); toast('Видалено. Повернути можна стрілкою «Скасувати»'); },
   unplant: () => { const s = plant(); edit(() => M.removeItem(P, s.id)); toast('Посадку прибрано, грядка залишилася'); },
-  season: () => dialog('season'),
+  season: () => dialog('season'), mode: m => setMode(m), jdone: () => select(null),
   gdup: () => { let l; edit(() => { l = M.duplicateGroup(P, multi); }); setGroup(l); zone = null; refresh(); toast('Копії вибрано: перетягніть їх, куди треба'); },
   gdel: () => { const n = multi.length; edit(() => multi.forEach(i => M.removeItem(P, i))); select(null); toast(`Видалено: ${n}. Повернути можна стрілкою «Скасувати»`); },
   gclear: () => select(null),
@@ -446,12 +462,14 @@ const tabs = () => `<div class="tabs">${[['plan', 'Ділянка'], ['water', '
 function waterHTML() {
   const t = irrigation(P), W = P.water;
   const zone = t.flow ? `<p class="dim">За один полив (${nf(W.minutes)} хв) піде ${nf(t.water, 0)} л.${t.volume ? ` У баках ${nf(t.volume)} л: ${t.volume >= t.water ? `вистачить на ${nf(Math.floor(t.volume / t.water))} ${plural(Math.floor(t.volume / t.water), 'полив', 'поливи', 'поливів')}` : `бракує ${nf(t.water - t.volume, 0)} л`}.` : ''} ${t.zones ? (t.zones > 1 ? `Подачі не вистачає на все одразу: поділіть полив щонайменше на ${t.zones} ${plural(t.zones, 'зону', 'зони', 'зон')}.` : 'Подачі вистачає на полив усього одразу.') : 'Впишіть подачу крана або насоса, щоб дізнатися, чи треба ділити полив на зони.'}</p>` : '';
-  return `<div data-view="water">${tabs()}<h2>Система поливу</h2>
+  const groups = [...new Set(t.list.map(r => r[2]))], loose = t.joints.filter(j => j.part && j.bad);
+  return `<div data-view="water">${mode === 'water' ? '' : tabs()}<h2>${mode === 'water' ? 'Водопровід' : 'Система поливу'}</h2>${mode === 'water' ? '<p class="dim">Виберіть зліва трубу й малюйте її точками. Арматуру ставте на трубу. Торкніться ромбика, щоб побачити або змінити фітинг.</p>' : `<div class="acts">${btn('mode', 'Відкрити схему водопроводу', 'main', 'water')}</div>`}
   <div class="big"><div><b>${nf(t.flow, 0)}</b>л/год на все</div><div><b>${nf(t.emitters)}</b>${plural(t.emitters, 'крапельниця', 'крапельниці', 'крапельниць')}</div></div>${zone}
   ${t.dry.length ? `<h3>Немає води</h3><div class="list warn">${t.dry.map(n => btn('sel', `<span>${esc(n.kind === 'drip' ? `${n.o.name}, ${M.label(n.s)}` : n.o.name)}: не під’єднано до бака чи крана</span>`, '', n.id)).join('')}</div>` : ''}
+  ${loose.length ? `<h3>Не на трубі</h3><div class="list warn">${loose.map(j => btn('sel', `<span>${esc(j.part.name)}: поставте на трубу</span>`, '', j.part.id)).join('')}</div>` : ''}
   <div class="acts">${btn('dripAll', 'Полив на всі грядки', 'main')}${btn('route', 'Прокласти труби', 'main')}</div>
   <p class="dim">Або намалюйте трубу самі кнопкою «Труба». Автоматичні труби йдуть найкоротшим шляхом в обхід грядок, але можуть перетнути доріжку.</p>
-  <h3>Що купити</h3>${t.list.length ? table(['Матеріал', 'Кількість'], t.list) + `<p class="dim">Стрічка й труби вказані із запасом ${nf(W.reserve)}%. Фітинги пораховано приблизно за планом.</p><div class="acts">${btn('copyList', 'Копіювати список')}${t.pipes.length ? btn('unroute', 'Прибрати всі труби', 'del') : ''}</div>` : '<p class="dim">Додайте бак або кран і увімкніть полив на грядках.</p>'}
+  <h3>Що купити</h3>${t.list.length ? groups.map(g => `<h4>${g}</h4>` + table(['Назва', 'Кількість'], t.list.filter(r => r[2] === g).map(r => [esc(r[0]), r[1]]))).join('') + `<p class="dim">ВР: внутрішня різьба, ЗР: зовнішня. Труби вказані із запасом ${nf(W.reserve)}%. Фітинги пораховано за схемою, перед покупкою звірте їх із тим, що є в магазині.</p>${t.zones > 1 && t.valves < t.zones ? `<p class="dim">Для ${t.zones} зон потрібно стільки ж кранів, а на схемі їх ${t.valves}.</p>` : ''}<div class="acts">${btn('copyList', 'Копіювати список')}${t.pipes.length ? btn('unroute', 'Прибрати всі труби', 'del') : ''}</div>` : '<p class="dim">Додайте бак або кран і увімкніть полив на грядках.</p>'}
   <h3>Умови</h3><div class="row"><label class="f">Подача води, л/год<input id="f-supply" data-k="supply" inputmode="decimal" autocomplete="off" placeholder="не задано" value="${W.supply ?? ''}"></label>${num('minutes', 'Тривалість', W.minutes, 'хв')}${num('reserve', 'Запас', W.reserve, '%')}${pickr('headerD', 'Труба біля грядок', Object.fromEntries(PIPES.map(d => [d, `${d} мм`])), W.headerD)}</div>
   <p class="dim">Подачу легко виміряти: 10-літрове відро за 1 хвилину це 600 л/год.</p>
   ${t.drips.length ? '<h3>По грядках</h3>' + table(['Грядка', 'Стрічка', 'л/год'], t.drips.map(n => [esc(`${n.o.name}${M.sectionsOf(P, n.o.id).length > 1 ? `, ${M.label(n.s)}` : ''}`), `${nf(n.d.tape, 1)} м`, nf(n.d.flow, 0)])) : ''}</div>`;
@@ -466,6 +484,21 @@ function mowHTML() {
   ${Object.keys(by).length ? '<h3>Інші покриття</h3>' + table(['Матеріал', 'Площа'], Object.entries(by).map(([k, a]) => [MATERIALS[k].name, m2(a)])) : ''}
   <p class="dim" style="margin-top:14px">Грядки, споруди, теплиці й баки відняті. Дерева й кущі не відняті: під ними теж косять. Доріжку враховано як покос, якщо її матеріал «Газон» або «Трава».</p></div>`;
 }
+const sizesOf = k => Object.fromEntries(PIPE_KINDS[k].sizes.map(d => [d, `${d} мм`])), threadOpts = Object.fromEntries(THREADS.map(s => [s, `${s}"`]));
+const itemList = l => { const c = {}; l.forEach(i => { c[i] = (c[i] || 0) + 1; }); return l.length ? table(['Деталь', 'К-сть'], Object.entries(c).map(([n, k]) => [esc(n), k])) : '<p class="dim">Окремих деталей не потрібно.</p>'; };
+/** Вузол, де труби з'єднуються: що там стоїть і чим замінити. */
+function jointHTML() {
+  const j = irrigation(P).joints.find(k => dist(k.at, joint) < .02); if (!j) { joint = null; return panelHTML(); }
+  const n = j.ends.length + j.through.length * 2, what = j.src ? 'Підключення до джерела' : n === 1 ? 'Кінець труби' : n === 2 ? 'З’єднання' : 'Відгалуження', V = n === 1 ? ['endf', 'endm', 'elbowf', 'elbowm'] : n === 2 ? ['coupler'] : ['teef', 'teem', 'saddle'];
+  return `<div data-view="joint"><h3 class="first">Вузол${btn('close', '← Водопровід', 'crumb')}</h3><h2>${what}</h2><p class="dim">${[...j.through, ...j.ends].map(e => esc(pipeLabel({ kind: e.k, d: e.d }))).join(' + ')}</p>${itemList(j.items)}
+  ${j.src ? '<p class="dim">Різьбу джерела можна змінити в його властивостях.</p>' : `<label class="f full">Замінити на<select id="f-jvar" data-k="jvar"><option value="" selected>Автоматично</option>${V.map(k => `<option value="${k}">${VARIANTS[k]}</option>`).join('')}</select></label>`}</div>`;
+}
+function partFields(o) {
+  const j = irrigation(P).joints.find(k => k.part?.id === o.id);
+  return `<div class="row">${pickr('partkind', 'Вид', Object.fromEntries(Object.entries(PARTS).map(([k, t]) => [k, t.name])), o.kind)}${o.kind === 'fit' ? pickr('variant', 'Який фітинг', VARIANTS, o.variant) : pickr('ends', 'Під’єднання', ENDS, o.ends)}${o.kind !== 'fit' && o.ends === 'comp' || o.kind === 'fit' && o.variant === 'coupler' ? '' : pickr('size', 'Різьба', threadOpts, o.size)}</div>
+  <h3>Деталі тут</h3>${j && !j.bad ? itemList(j.items) : '<p>Не стоїть на трубі. Перетягніть на трубу або на її кінець.</p>'}${j && !j.bad && j.free > 0 && o.kind !== 'fit' ? '<p class="dim">Другий бік вільний: сюди можна під’єднати ще трубу.</p>' : ''}`;
+}
+const pipeFields = o => { const K = PIPE_KINDS[o.kind], e = emitOf(o); return `<div class="row">${pickr('pkind', 'Тип труби', PIPE_KINDS, o.kind)}${pickr('d', o.kind === 'hose' ? 'Внутр. діаметр' : 'Діаметр', sizesOf(o.kind), o.d)}${o.kind === 'pe' ? pickr('pn', 'Тиск', { 6: 'PN6', 10: 'PN10', 16: 'PN16' }, o.pn) : ''}${K.emit ? num('pstep', 'Крок крапельниць', o.step * 100, 'см') + num('pflow', 'Витрата крапельниці', o.flow, 'л/год') : ''}</div>${e ? `<p>${nf(e.emitters)} ${plural(e.emitters, 'крапельниця', 'крапельниці', 'крапельниць')}, <b>${nf(e.flow, 0)} л/год</b></p>` : ''}`; };
 function thingHTML(o) {
   const T = TYPES[o.type], g = o.parentId && M.byId(P, o.parentId), top = g ? btn('sel', `← ${esc(g.name)}`, 'crumb', g.id) : btn('close', '← Уся ділянка', 'crumb'), r = M.absRect(P, o);
   const water = ['tank', 'tap', 'pipe', 'sprinkler'].includes(o.type) ? irrigation(P).nodes.find(n => n.id === o.id) : null;
@@ -475,8 +508,8 @@ function thingHTML(o) {
   ${surf ? `<p>Вільна площа: <b>${m2(surf.area)}</b>${MATERIALS[o.material].mow ? ', входить у покос' : ''}</p>` : ''}${water && !water.wet ? '<div class="list warn"><button disabled style="opacity:1"><span>Немає води: доведіть трубу до бака, крана або іншої труби</span></button></div>' : ''}${warnBox(new Set([o.id]))}
   ${txt('name', o.type === 'note' ? 'Текст' : 'Назва', o.name).replace('<input', o.type === 'tree' || o.type === 'bush' ? '<input list="plants"' : '<input')}
   ${o.type === 'tree' || o.type === 'bush' ? txt('variety', 'Сорт', o.variety, 'Необов’язково') : ''}
-  <div class="row">${o.material ? pickr('material', 'Матеріал', MATERIALS, o.material) : ''}${o.type === 'building' ? pickr('kind', 'Вид', BUILDINGS, o.kind) : ''}${o.type === 'tank' ? pickr('shape', 'Форма', TANKS, o.shape) + num('volume', 'Об’єм', o.volume, 'л') : ''}${o.type === 'sprinkler' ? num('sflow', 'Витрата', o.flow, 'л/год') : ''}${o.type === 'pipe' ? pickr('d', 'Діаметр', Object.fromEntries(PIPES.map(d => [d, `${d} мм`])), o.d) : ''}</div>
-  ${o.type === 'pipe' ? '<p class="dim">Тягніть білі точки, щоб змінити трасу, а малі точки посередині, щоб додати згин. Щоб прибрати згин, зведіть дві точки в одну.</p>' : `${M.isRound(o) ? `<div class="row">${num('diam', { tree: 'Діаметр крони', bush: 'Діаметр крони', sprinkler: 'Діаметр поливу' }[o.type] || 'Діаметр', o.w)}</div><div class="row">${num('cx', 'X', r.x + r.w / 2)}${num('cy', 'Y', r.y + r.h / 2)}</div>` : rects(o)}`}
+  <div class="row">${o.material ? pickr('material', 'Матеріал', MATERIALS, o.material) : ''}${o.type === 'building' ? pickr('kind', 'Вид', BUILDINGS, o.kind) : ''}${o.type === 'tank' ? pickr('shape', 'Форма', TANKS, o.shape) + num('volume', 'Об’єм', o.volume, 'л') : ''}${o.type === 'sprinkler' ? num('sflow', 'Витрата', o.flow, 'л/год') : ''}${o.type === 'tank' ? pickr('out', 'Вихід', TANK_OUT, o.out || (o.shape === 'cube' ? 's60' : 'bsp')) : ''}${o.type === 'tap' ? pickr('size', 'Різьба крана', threadOpts, o.size || '3/4') + pickr('gender', 'Яка різьба', { m: 'Зовнішня (ЗР)', f: 'Внутрішня (ВР)' }, o.gender || 'm') : ''}</div>${o.type === 'pipe' ? pipeFields(o) : o.type === 'part' ? partFields(o) : ''}
+  ${o.type === 'pipe' ? '<p class="dim">Тягніть білі точки, щоб змінити трасу, а малі точки посередині, щоб додати згин. Щоб прибрати згин, зведіть дві точки в одну.</p>' : `${o.type === 'part' ? '' : M.isRound(o) ? `<div class="row">${num('diam', { tree: 'Діаметр крони', bush: 'Діаметр крони', sprinkler: 'Діаметр поливу' }[o.type] || 'Діаметр', o.w)}</div><div class="row">${num('cx', 'X', r.x + r.w / 2)}${num('cy', 'Y', r.y + r.h / 2)}</div>` : rects(o)}`}
   ${o.type === 'cover' ? `<details id="gard"><summary>Засадити деревами чи кущами</summary>${gardenHTML(r)}</details>` : ''}
   <div class="acts">${o.type === 'tree' || o.type === 'bush' ? btn('more1', 'Садити ще такі', 'main') : ''}${M.isRound(o) || o.type === 'pipe' || o.type === 'note' ? '' : btn('rotate', 'Повернути на 90°')}${btn('dup', 'Копія')}${btn('del', 'Видалити', 'del')}</div></div>`;
 }
@@ -517,6 +550,7 @@ function planList() {
 }
 function panelHTML() {
   const o = get();
+  if (!o && joint) return jointHTML();
   if (!o && (multi.length || zone)) return groupHTML();
   if (!o && tab === 'water') return waterHTML();
   if (!o && tab === 'mow') return mowHTML();
@@ -588,7 +622,11 @@ function renderPanel() {
   panelFrame = requestAnimationFrame(() => {
     panelFrame = 0; if (!P) return;
     fill($('panel'), panelHTML()); fill($('layers'), layersHTML());
-    fill($('palette'), Object.entries(TYPES).flatMap(e => [e, ...Object.entries(PRESETS).filter(([, t]) => t.after === e[0])]).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler || !!t.stamp && stamp?.name === t.name}" style="--c:${LAYER_COLOR[t.layer || TYPES[t.type].layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
+    fill($('modes'), [['plan', 'План'], ['water', 'Водопровід']].map(([k, t]) => `<button data-a="mode" data-id="${k}" aria-pressed="${mode === k}">${t}</button>`).join('')); $('ltitle').textContent = mode === 'water' ? 'Водопровід' : "Об'єкти";
+    if (mode === 'water') {
+      const b = (key, on, ic, t, c = '') => `<button data-add="${key}" aria-pressed="${on}">${c ? `<i class="pipe" style="background:${c}"></i>` : svg(ic)}${t}</button>`;
+      fill($('palette'), `<h4>Труби</h4>${Object.entries(PIPE_KINDS).map(([k, t]) => b(`pipe:${k}`, trace?.kind === k, '', t.name.replace(/ \(.*/, ''), t.color)).join('')}<h4>Арматура</h4>${Object.entries(PARTS).map(([k, t]) => b(`part:${k}`, stamp?.part === k, `<path d="${t.d}"/>`, t.name)).join('')}<h4>Вода</h4>${['tank', 'tap', 'sprinkler'].map(k => b(k, false, ICON[k], k === 'tap' ? 'Кран, джерело' : TYPES[k].name)).join('')}`);
+    } else fill($('palette'), Object.entries(TYPES).filter(([, t]) => !t.hidden).flatMap(e => [e, ...Object.entries(PRESETS).filter(([, t]) => t.after === e[0])]).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler || !!t.stamp && stamp?.name === t.name}" style="--c:${LAYER_COLOR[t.layer || TYPES[t.type].layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
   });
 }
 const LIM = { w: [.1, 1000], h: [.1, 1000], x: [-1000, 1000], y: [-1000, 1000], pw: [1, 1000], ph: [1, 1000], north: [0, 360], rowSpacing: [.02, 10], holeSpacing: [.02, 10],  m0: [0, 10], m1: [0, 10], m2: [0, 10], m3: [0, 10], mall: [0, 10], cx: [-1000, 1000], cy: [-1000, 1000], diam: [.1, 1000], volume: [0, 1e6], sflow: [0, 1e5], supply: [1, 1e6], minutes: [1, 1440], reserve: [0, 100], mower: [10, 500], dstep: [5, 1000], dflow: [0, 1000], devery: [1, 20], plantsPerHole: [1, 100], direction: [0, 180], offsetRow: [-10, 10], offsetHole: [-10, 10] };
@@ -615,6 +653,11 @@ $('panel').addEventListener('change', e => {
     else { if (sh[1] === 'side') l = M.setSide(l, i, v); else l[i][sh[1] === 'px' ? 0 : 1] = v; reshape(l); }
     return renderPanel();
   }
+  if (k === 'pstep' || k === 'pflow') { const v = parseNum(e.target.value); if (!(v >= (k === 'pstep' ? 5 : 0) && v <= 1000)) { toast('Перевірте число'); return renderPanel(); } return edit(() => { if (k === 'pstep') o.step = round(v / 100, 4); else o.flow = v; }); }
+  if (k === 'jvar') {
+    const v = e.target.value, at = joint; if (!v) return; const j = irrigation(P).joints.find(q => dist(q.at, at) < .02); let id;
+    edit(() => { id = M.addObject(P, 'part', { x: at[0] - .15, y: at[1] - .15, w: .3, h: .3 }, 'Фітинг', { kind: 'fit', variant: v, size: defThread(Math.min(...[...j.through, ...j.ends].map(q => q.d))) }).id; }); return select(id);
+  }
   if (LIM[k]) {
     const v = parseNum(e.target.value), [lo, hi] = LIM[k];
     if (!(v >= lo && v <= hi) || (INT.has(k) && !Number.isInteger(v))) {
@@ -638,6 +681,8 @@ $('panel').addEventListener('change', e => {
     else if (k === 'cropId') { o.cropId = v; Object.assign(o, M.defaultsFor(v)); toast('Відстані взято з довідника, їх можна змінити'); }
     else if (k === 'dir') { if (v !== 'x') o.direction = +v; }
     else if (k === 'drip') o.drip = e.target.checked ? { ...M.DRIP } : null; else if (k === 'dside') o.drip.side = v;
+    else if (k === 'pkind') { const K = PIPE_KINDS[v], was = PIPE_KINDS[o.kind].name.replace(/ \(.*/, ''); o.kind = v; if (!K.sizes.includes(o.d)) o.d = K.d; delete o.step; delete o.flow; Object.assign(o, K.emit); if (o.name.startsWith(was) || /^Труба \d+$/.test(o.name)) o.name = `${v === 'pe' ? 'Труба' : K.name.replace(/ \(.*/, '')}${/ \d+$/.exec(o.name)?.[0] || ''}`; }
+    else if (k === 'partkind') { if (Object.values(PARTS).some(q => q.name === o.name)) o.name = PARTS[v].name; o.kind = v; }
     else if (k === 'base') P.plot.base = v; else if (k === 'headerD') P.water.headerD = +v; else if (k === 'd') o.d = +v;
     else if (k === 'shape') { const r = M.absRect(P, o); o.shape = v; M.setRect(P, o, { x: r.x, y: r.y, w: 1, h: v === 'cube' ? 1.2 : 1 }); }
     else if (k === 'material' || k === 'kind') { const set = k === 'kind' ? BUILDINGS : MATERIALS, was = o.name.replace(/ \d+$/, ''); if ([...Object.values(set).map(m => m.name), 'Споруда'].includes(was)) o.name = set[v].name; o[k] = v; }
@@ -648,7 +693,7 @@ $('panel').addEventListener('change', e => {
 });
 $('panel').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
 $('panel').addEventListener('focusin', e => { if (LIM[e.target.dataset.k]) e.target.select(); });
-for (const el of ['panel', 'layers']) $(el).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) actions[b.dataset.a](b.dataset.id); });
+for (const el of ['panel', 'layers', 'modes']) $(el).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) actions[b.dataset.a](b.dataset.id); });
 
 /* ---------- діалоги, файли ---------- */
 const head = t => `<h2 id="dlgt" tabindex="-1" autofocus>${t}</h2>`;
@@ -706,7 +751,7 @@ $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) return $('d
 $('dlg').addEventListener('change', e => { if (e.target.id === 'f-dname') edit(() => { P.name = e.target.value.trim() || P.name; }); });
 $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) f.size > 2e7 ? toast('Файл завеликий') : load(await f.text()); });
 
-for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => { tab = 'plan'; select(null); if (W < 700) document.querySelector('main').classList.remove('shut'); fit(); }, undo: () => travel(undo, redo), redo: () => travel(redo, undo), pick: () => { framing = false; stamp = null; setHand(false); refresh(); }, hand: () => setHand(true), ruler: () => setRuler(!trace?.ruler), pipeok: () => endTrace(true), pipeno: () => stamp ? setStamp(null) : endTrace(false), frame: () => setFrame(!framing), zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), fit: () => fit() })) $(id).addEventListener('click', f);
+for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => { setMode('plan'); if (W < 700) document.querySelector('main').classList.remove('shut'); fit(); }, undo: () => travel(undo, redo), redo: () => travel(redo, undo), pick: () => { framing = false; stamp = null; setHand(false); refresh(); }, hand: () => setHand(true), ruler: () => setRuler(!trace?.ruler), pipeok: () => endTrace(true), pipeno: () => stamp ? setStamp(null) : endTrace(false), frame: () => setFrame(!framing), zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), fit: () => fit() })) $(id).addEventListener('click', f);
 $('grid').addEventListener('change', () => refresh(false)); $('snapon').addEventListener('change', () => { $('snap').disabled = !$('snapon').checked; });
 $('palette').addEventListener('click', e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); });
 function fold(hide) {

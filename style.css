@@ -83,6 +83,7 @@ dialog::backdrop{background:#0008}
 #pipebar [hidden]{display:none}
 #left{border-right:1px solid var(--line);padding:18px 15px;overflow:auto;background:var(--ui)}
 #left h3{margin:2px 0 10px;padding:0;border:0}#left h3.wide{margin:12px 0 5px;padding:20px 0 0;border-top:1px solid var(--line)}
+#modes{flex-direction:column;margin-bottom:16px}#modes button{min-height:36px;flex:none}h4{margin:14px 0 2px;font-size:14px;font-weight:600}#palette h4{margin:10px 0 2px;color:var(--dim);font-weight:500}.plumb #palette button{padding:0 6px;font-size:14.5px;line-height:1.2}#palette i.pipe{width:20px;height:5px;border-radius:3px;flex:none}
 #palette{display:grid;gap:1px}#palette button{display:flex;align-items:center;gap:9px;background:none;border-color:transparent;padding:0 13px;min-height:40px;font-size:15px;text-align:left}
 #palette button:hover,.tabs button:hover{background:var(--field)}#palette button[aria-pressed=true]{background:var(--bar);color:#fff}#palette svg{flex:none;color:var(--dim)}#palette [aria-pressed=true] svg{color:#fff}
 .lay{display:flex;align-items:center;gap:6px;min-height:29px}.lay span{flex:1}.lay i{width:13px;height:12px;border-radius:3px;flex:none}
@@ -95,7 +96,7 @@ dialog::backdrop{background:#0008}
 @media(max-width:860px) and (min-width:761px){#pick span{display:none}.bar{gap:5px;padding-inline:7px}.bar button{padding:0 6px}.bar select{padding:0 2px;font-size:15px}.tick{gap:3px;font-size:14px}}
 @media(max-width:760px){
 body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
-#left{border:0;border-bottom:1px solid var(--line);padding:4px 8px;overflow:visible}#left h3,.wide{display:none!important}.narrow{display:block}
+#left{border:0;border-bottom:1px solid var(--line);padding:4px 8px;overflow:visible}#left h3,.wide{display:none!important}#left{display:flex;gap:4px;align-items:center}#modes{margin:0;padding:0;background:none;flex:none}#modes button{min-height:44px;background:var(--mint);color:var(--accent);padding:0 12px}#modes button[aria-pressed=true]{display:none}#palette h4{display:none}#palette{flex:1}.narrow{display:block}
 #palette{display:flex;overflow-x:auto;scrollbar-width:none}#palette button{flex:none;min-height:44px;gap:6px;padding:0 9px}
 .f input:not([type=color]),.f select,textarea{font-size:16px;height:44px}.lay,.lay label{min-height:42px}.zoom{bottom:auto;top:58px}#north{top:6px}.long{display:none}h1{white-space:nowrap}
 main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 46%}

@@ -53,6 +53,7 @@ export const TYPES = {
   pipe: { name: 'Труба', layer: 'water', w: 0, h: 0 },
   tap: { name: 'Кран', layer: 'water', w: 0.3, h: 0.3, round: true, inHouse: true },
   sprinkler: { name: 'Дощувач', layer: 'water', w: 6, h: 6, round: true, inHouse: true },
+  part: { name: 'Арматура', layer: 'water', w: 0.3, h: 0.3, round: true, inHouse: true, hidden: true },
 };
 /** Кнопки, що додають покриття з готовим матеріалом. */
 export const PRESETS = { wild: { name: 'Необроблена', type: 'cover', after: 'cover' },
@@ -81,3 +82,34 @@ export const PLANTS = FRUIT.map(k => k.name);
 export const fruitByName = n => FRUIT.find(k => n.startsWith(k.name));
 export const TANKS = { cube: { name: 'Єврокуб, прямокутний' }, round: { name: 'Кругла бочка' } };
 export const PIPES = [16, 20, 25, 32, 40, 50];
+
+/* ---------- водопровід ---------- */
+/** Труби: sizes у мм; для шланга внутрішній діаметр. fam: як з'єднують. emit: труба сама поливає (крок м, витрата л/год). */
+export const PIPE_KINDS = {
+  pe: { name: 'Труба ПЕ', sizes: [16, 20, 25, 32, 40, 50, 63], d: 25, color: '#3a84b5', stiff: true },
+  drip: { name: 'Крапельна трубка', sizes: [16, 20], d: 16, color: '#8a5a33', emit: { step: 0.33, flow: 2 } },
+  tape: { name: 'Крапельна стрічка', sizes: [16, 22], d: 16, color: '#3d3d3d', emit: { step: 0.2, flow: 1.5 } },
+  hose: { name: 'Шланг', sizes: [13, 19, 25], d: 19, color: '#3f9b62' },
+  ppr: { name: 'Поліпропілен (пайка)', sizes: [20, 25, 32, 40, 50, 63], d: 25, color: '#7d8a92', stiff: true },
+};
+export const THREADS = ['1/2', '3/4', '1', '1 1/4', '1 1/2', '2'];
+/** Різьби, з якими зазвичай продають фітинги на цей діаметр; перша є типовою. */
+export const FIT_THREADS = { 13: ['1/2', '3/4'], 16: ['1/2', '3/4'], 19: ['3/4', '1/2', '1'], 20: ['1/2', '3/4'], 22: ['3/4', '1/2'], 25: ['3/4', '1/2', '1'], 32: ['1', '3/4', '1 1/4'], 40: ['1 1/4', '1', '1 1/2'], 50: ['1 1/2', '1 1/4', '2'], 63: ['2', '1 1/2'] };
+/** ВР: внутрішня різьба, ЗР: зовнішня. */
+export const ENDS = { ff: 'ВР – ВР', mm: 'ЗР – ЗР', fm: 'ВР – ЗР', comp: 'Затискний на трубу ПЕ' };
+/** Арматура, що стоїть на трубі. d: шлях значка у квадраті 24 × 24. */
+export const PARTS = {
+  valve: { name: 'Кран кульовий', d: 'M4 8v9l8-4.500zM20 8v9l-8-4.500zM12 12.500V6M8 6h8' },
+  solenoid: { name: 'Електроклапан', d: 'M4 11v9l8-4.500zM20 11v9l-8-4.500zM12 15.500V10M8 4h8v6H8z' },
+  filter: { name: 'Фільтр', d: 'M3 8h18M6 8l2 11h8l2-11M10 12v3M14 12v3M12 8V4' },
+  regulator: { name: 'Редуктор тиску', d: 'M3 16h18M7 16a5 5 0 0 1 10 0M12 11V5M9 7l3-3 3 3' },
+  check: { name: 'Зворотний клапан', d: 'M3 12h4M17 12h4M7 6l10 6-10 6zM17 6v12' },
+  meter: { name: 'Лічильник', d: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 12l3-4M8 15h8' },
+  pump: { name: 'Насос', d: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M9 8l7 4-7 4z' },
+  fit: { name: 'Фітинг', d: 'M4 12h16M8 8v8M16 8v8' },
+};
+/** Що саме поставити у вузлі замість автоматичного вибору. */
+export const VARIANTS = {
+  coupler: 'Муфта', endf: 'Муфта з ВР', endm: 'Муфта з ЗР', elbowf: 'Кутик з ВР', elbowm: 'Кутик з ЗР', teef: 'Трійник з ВР', teem: 'Трійник з ЗР', saddle: 'Сідло (врізка) з ВР',
+};
+export const TANK_OUT = { s60: 'Кран єврокуба S60×6', bsp: 'Врізка з ВР' };

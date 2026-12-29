@@ -1,5 +1,6 @@
 // Полив: крапельні лінії вздовж рядів, розподільчі труби біля грядок, магістраль, перелік матеріалів.
 import { rectPoly, halfPlanes, clipLine, round, dist, nearest, segments, lineLength } from './geometry.js';
+import { nodesOf, bends, bendName, pipeLabel, emitOf, defThread } from './plumbing.js';
 import { isRound, absRect, layoutOf, sectionsOf, addPipe } from './model.js';
 
 export const JOIN = 0.15; // м: ближче цієї відстані труби вважаються з'єднаними
@@ -47,6 +48,15 @@ export function network(p) {
   nodes.forEach(n => { n.wet = wet.has(n); });
   return nodes;
 }
+/** Усі лінії, які треба з'єднувати: труби й розподільчі біля грядок. */
+const linesOf = (p, pipes, drips) => [...pipes.map(n => ({ id: n.id, k: n.o.kind || 'pe', d: n.o.d, pts: n.pts })), ...drips.filter(n => n.pts.length > 1).map(n => ({ id: n.id, k: 'pe', d: p.water.headerD, pts: n.pts, header: true }))];
+/** Різьба на виході джерела; extra: що докупити до самого джерела. */
+function outletOf(o) {
+  if (o.type === 'tap') return { thread: () => ({ g: o.gender || 'm', s: o.size || '3/4' }), extra: () => [] };
+  const s = (d, want) => want || defThread(d);
+  if ((o.out || (o.shape === 'cube' ? 's60' : 'bsp')) === 's60') return { thread: (d, w) => ({ g: 'm', s: s(d, w) }), extra: (w, d) => [`Перехідник для єврокуба S60×6 × ${s(d, w)}" ЗР`] };
+  return { thread: (d, w) => ({ g: 'f', s: s(d, w) }), extra: (w, d) => [`Врізка в бак ${s(d, w)}" ВР`] };
+}
 export function irrigation(p) {
   const nodes = network(p), W = p.water, k = 1 + W.reserve / 100, drips = nodes.filter(n => n.kind === 'drip'), pipes = nodes.filter(n => n.kind === 'pipe'), spr = nodes.filter(n => n.kind === 'sprinkler');
   const sum = (l, f) => l.reduce((t, n) => t + f(n), 0);
@@ -55,31 +65,21 @@ export function irrigation(p) {
   t.flow = sum(drips, n => n.d.flow) + sum(spr, n => n.o.flow); t.water = t.flow * W.minutes / 60;
   t.volume = sum(t.sources, n => n.o.volume || 0); t.zones = W.supply && t.flow ? Math.ceil(t.flow / W.supply - 1e-9) : null;
   const byD = new Map(), put = (d, L) => L > 0.005 && byD.set(d, (byD.get(d) || 0) + L);
-  pipes.forEach(n => put(n.o.d, lineLength(n.pts))); drips.forEach(n => put(W.headerD, lineLength(n.pts)));
-  t.pipeLen = [...byD].sort((a, b) => b[0] - a[0]);
-  t.elbows = sum(pipes, n => n.pts.slice(1, -1).filter((q, i) => {
-    const a = n.pts[i], b = n.pts[i + 2], u = Math.atan2(q[1] - a[1], q[0] - a[0]), v = Math.atan2(b[1] - q[1], b[0] - q[0]);
-    return Math.abs(Math.atan2(Math.sin(v - u), Math.cos(v - u))) > Math.PI / 6;
-  }).length);
-  // відгалуження: кінець однієї лінії лежить посередині іншої або труба підходить до розподільчої
-  const lines = [...pipes, ...drips]; t.tees = 0; t.joints = 0;
-  const mid = (q, L) => segments(L).some(([a, b]) => dist(q, nearest(q, a, b)) <= JOIN) && dist(q, L[0]) > JOIN && dist(q, L[L.length - 1]) > JOIN;
-  lines.forEach((a, i) => lines.slice(i + 1).forEach(b => { if (touch(a.pts, b.pts)) ([a.pts[0], a.pts.at(-1)].some(q => mid(q, b.pts)) || [b.pts[0], b.pts.at(-1)].some(q => mid(q, a.pts))) ? t.tees++ : t.joints++; }));
-  t.inlets = t.sources.reduce((k, s) => k + lines.filter(l => [l.pts[0], l.pts.at(-1)].some(q => toSource(q, s) <= JOIN)).length, 0);
-  // кінець лінії, до якого нічого не підходить, глушать
-  t.caps = sum(lines, a => (a.pts.length > 1 ? [a.pts[0], a.pts.at(-1)] : []).filter(q =>
-    !nodes.some(b => b !== a && (b.kind === 'source' ? toSource(q, b) <= JOIN : (b.pts.length > 1 ? segments(b.pts) : [[b.pts[0], b.pts[0]]]).some(([m, n]) => dist(q, nearest(q, m, n)) <= JOIN)))).length);
-  const m = v => `${Math.ceil(v * k - 1e-6)} м`, list = [];
-  if (t.tape) list.push(['Крапельна стрічка', m(t.tape)]);
-  t.pipeLen.forEach(([d, L]) => list.push([`Труба ${d} мм`, m(L)]));
-  if (t.lines) list.push(['Стартові з’єднувачі для стрічки', `${t.lines} шт.`], ['Заглушки для стрічки', `${t.lines} шт.`]);
-  if (t.tees) list.push(['Трійники', `${t.tees} шт.`]);
-  if (t.joints) list.push(['З’єднувачі й перехідники', `${t.joints} шт.`]);
-  if (t.elbows) list.push(['Кутики', `${t.elbows} шт.`]);
-  if (t.caps) list.push(['Заглушки для труб', `${t.caps} шт.`]);
-  if (t.inlets) list.push(['Підключення до бака чи крана', `${t.inlets} шт.`]);
-  if (spr.length) list.push(['Дощувачі', `${spr.length} шт.`]);
-  if (t.zones) list.push(['Крани на зони', `${t.zones} шт.`]);
+  pipes.forEach(n => put(pipeLabel(n.o), lineLength(n.pts))); drips.forEach(n => put(pipeLabel({ kind: 'pe', d: W.headerD, pn: '6' }), lineLength(n.pts)));
+  for (const n of pipes) { const e = emitOf(n.o); if (e) { t.emitters += e.emitters; t.flow += e.flow; t.water = t.flow * W.minutes / 60; } }
+  t.pipeLen = [...byD].sort((a, b) => b[0].localeCompare(a[0], 'uk', { numeric: true }));
+  const lines = linesOf(p, pipes, drips), src = t.sources.map(n => ({ at: q => toSource(q, n), ...outletOf(n.o) }));
+  t.joints = nodesOf(lines, src, p.objects.filter(o => o.type === 'part').map(o => { const r = absRect(p, o); return { o, at: [r.x + r.w / 2, r.y + r.h / 2] }; }));
+  const m = v => `${Math.ceil(v * k - 1e-6)} м`, list = [], count = new Map(), one = (n, c = 1) => c && n && count.set(n, (count.get(n) || 0) + c);
+  if (t.tape) list.push(['Крапельна стрічка на грядках', m(t.tape), 'Труби']);
+  t.pipeLen.forEach(([d, L]) => list.push([d, m(L), 'Труби']));
+  t.joints.forEach(n => n.items.forEach(i => one(i))); lines.forEach(L => one(bendName(L), bends(L)));
+  if (t.lines) { one('Стартовий з’єднувач стрічки 16 для врізки в трубу', t.lines); one('Заглушка для крапельної стрічки 16', t.lines); }
+  const group = n => /^Кран|^Електро|^Фільтр|^Редуктор|^Зворот|^Лічиль|^Насос/.test(n) ? 'Арматура' : /"/.test(n) ? 'Фітинги з різьбою' : 'Фітинги';
+  list.push(...[...count].map(([n, c]) => [n, `${c} шт.`, group(n)]).sort((a, b) => a[2].localeCompare(b[2], 'uk') || a[0].localeCompare(b[0], 'uk', { numeric: true })));
+  if (spr.length) list.push(['Дощувачі', `${spr.length} шт.`, 'Полив']);
+  t.valves = p.objects.filter(o => o.type === 'part' && (o.kind === 'valve' || o.kind === 'solenoid')).length;
+  t.zones = W.supply && t.flow ? Math.ceil(t.flow / W.supply - 1e-9) : null;
   t.list = list;
   return t;
 }

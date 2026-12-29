@@ -3,7 +3,7 @@ import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments
 import { isRound, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
-import { MATERIALS, BUILDINGS, fruitByName } from './catalog.js';
+import { MATERIALS, BUILDINGS, fruitByName, PARTS, PIPE_KINDS } from './catalog.js';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
 export const nf = (v, d = 2) => v.toLocaleString('uk-UA', { maximumFractionDigits: d });
@@ -35,7 +35,7 @@ export function corners(p, v) {
   l.forEach((a, i) => { const b = l[(i + 1) % l.length]; if (dist(a, b) * v.s > 60) out.push({ ...at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), i: i + 1, mid: true }); });
   return out;
 }
-export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null }) {
+export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null, plumb = false, joint = null }) {
   const on = k => !p.layers[k]?.hide;
   const X = x => (x - v.x) * v.s, Y = y => (y - v.y) * v.s;
   const box = r => [X(r.x), Y(r.y), r.w * v.s, r.h * v.s];
@@ -172,6 +172,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
       if (!tagged.some(k => t[0] < k[1] && k[0] < t[1] && t[2] < k[3] && k[2] < t[3])) { tagged.push(t); pills.push(() => tag(o.name, x, y + q + 10)); }
     }
   }
+  if (plumb) { ctx.fillStyle = '#f7f8f5'; ctx.globalAlpha = .62; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } // розділ водопроводу: решта плану бліда
   if (wat) {
     const poly = pts => { ctx.beginPath(); pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); };
     ctx.lineJoin = ctx.lineCap = 'round';
@@ -180,7 +181,10 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
       ctx.beginPath(); for (const [a, b] of n.d.lines) { ctx.moveTo(X(a[0]), Y(a[1])); ctx.lineTo(X(b[0]), Y(b[1])); } ctx.stroke(); ctx.setLineDash([]); }
       poly(n.pts); ctx.strokeStyle = n.wet ? '#2b6f9e' : C.danger; ctx.lineWidth = 3; ctx.stroke();
     }
-    for (const n of wat.pipes) { poly(n.pts); ctx.strokeStyle = C.ui; ctx.lineWidth = 5.5; ctx.stroke(); ctx.strokeStyle = n.wet ? '#3a84b5' : C.danger; ctx.lineWidth = 2 + n.o.d / 25; ctx.stroke(); }
+    for (const n of wat.pipes) { poly(n.pts); ctx.strokeStyle = C.ui; ctx.lineWidth = 5.5; ctx.stroke(); const K = PIPE_KINDS[n.o.kind] || PIPE_KINDS.pe; ctx.strokeStyle = n.wet ? K.color : C.danger; ctx.lineWidth = 2 + n.o.d / 25; ctx.stroke();
+      if (K.emit) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.setLineDash([1.6, 6]); ctx.stroke(); ctx.setLineDash([]); }
+      if (plumb) { const i = n.pts.slice(1).map((q, j) => dist(q, n.pts[j])), j = i.indexOf(Math.max(...i)), a = n.pts[j], b = n.pts[j + 1]; if (i[j] * v.s > 64) pills.push(() => { let t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (t > 1.55) t -= Math.PI; else if (t <= -1.6) t += Math.PI; ctx.save(); ctx.translate(X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2)); ctx.rotate(t); text(`${n.o.d} · ${nf(i[j], 1)} м`, 0, -11, 12, K.color, { halo: '#fff', w: 700 }); ctx.restore(); }); }
+    }
     ctx.lineCap = 'butt';
     for (const n of wat.sprinklers) { const r = R.get(n.id), x = X(n.pts[0][0]), y = Y(n.pts[0][1]); ctx.beginPath(); ctx.arc(x, y, r.w / 2 * v.s, 0, 7); ctx.fillStyle = '#2a86cf22'; ctx.fill(); ctx.strokeStyle = '#4d93b8'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fillStyle = n.wet ? '#3a84b5' : C.danger; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
     for (const n of wat.sources) {
@@ -194,6 +198,14 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
       ctx.beginPath(); ctx.arc(x, y, q, 0, 7); ctx.fillStyle = n.o.type === 'tank' ? '#a3cbe0' : '#3a84b5'; ctx.fill(); ctx.strokeStyle = '#3a7a9e'; ctx.lineWidth = 2.5; ctx.stroke();
       if (n.o.type === 'tank' && q > 9) { ctx.beginPath(); ctx.arc(x, y, q * .65, 0, 7); ctx.strokeStyle = '#ffffff90'; ctx.lineWidth = 1.5; ctx.stroke(); }
     }
+  }
+  if (wat) for (const j of wat.joints) {
+    const x = X(j.at[0]), y = Y(j.at[1]), on2 = joint && dist(joint, j.at) < .02;
+    if (!j.part) { if (plumb) pills.push(() => { ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4); const q = on2 ? 7 : 4.5; ctx.fillStyle = on2 ? C.accent : '#fff'; ctx.strokeStyle = on2 ? '#fff' : '#2b5f80'; ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(-q, -q, q * 2, q * 2); ctx.fill(); ctx.stroke(); ctx.restore(); }); continue; }
+    const big = plumb || v.s > 30, q = big ? 13 : 5; pills.push(() => {
+      ctx.beginPath(); ctx.arc(x, y, q, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = j.bad ? C.danger : sel?.id === j.part.id ? C.accent : '#2b5f80'; ctx.lineWidth = sel?.id === j.part.id ? 3.5 : 2; ctx.stroke(); if (!big) return;
+      ctx.save(); ctx.translate(x - 9, y - 9); ctx.scale(.75, .75); ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke(new Path2D(PARTS[j.part.kind].d)); ctx.restore();
+    });
   }
   labels.forEach(f => f()); pills.forEach(f => f());
   if (on('notes')) for (const o of p.objects) if (o.type === 'note' && seen(R.get(o.id))) {
@@ -228,10 +240,10 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   if (sel?.type === 'pipe') {
     ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); sel.points.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); ctx.stroke();
     for (const k of knots(sel, v)) { ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4 : gap > 8 ? 9 : 6, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.fill(); ctx.lineWidth = 2.5; ctx.stroke(); }
-  } else if (sel) {
+  } else if (sel && sel.type !== 'part') {
     const r = absRect(p, sel), [x, y, w, h] = box(r);
     ctx.strokeStyle = C.ui; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h); ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
-    const hs = handles(r, v, gap).filter(k => k.kx !== 1 && k.ky !== 1); // видно лише кути, тягнути можна й сторони
+    const hs = handles(r, v, gap).filter(k => k.kx !== 1 && k.ky !== 1 && !(plumb && (sel.type === 'bed' || sel.bedId))); // видно лише кути, тягнути можна й сторони
     ctx.fillStyle = C.ui; ctx.lineWidth = 2.5;
     for (const k of hs) { const q = gap > 8 ? 7 : 4.5; ctx.beginPath(); ctx.rect(k.x - q, k.y - q, q * 2, q * 2); ctx.fill(); ctx.stroke(); }
     if (moving) text(`${nf(r.w)} м`, x + w / 2, y + h + gap + 18, 14, C.accent, { halo: C.plot, w: 700 });

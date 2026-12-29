@@ -3,7 +3,7 @@
 // Сезон є окремою сутністю: грядки спільні, секції належать сезону.
 import { rectPoly, clip, halfPlanes, round, overlapArea, contains, visibleAreas, area, commonArea, inPoly, simple, segments, dist } from './geometry.js';
 import { layoutHoles, MIN_SPACING } from './planting.js';
-import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, PIPES, TANKS } from './catalog.js';
+import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
 
 export const SCHEMA = 2;
 export const MIN_SIZE = 0.1, MAX_SIZE = 1000;
@@ -81,10 +81,10 @@ const freeName = (p, base) => {
 /** Значення, властиві лише певному виду об'єкта. */
 const EXTRA = {
   cover: () => ({ material: 'lawn' }), path: () => ({ material: 'grass' }), building: () => ({ kind: 'shed' }),
-  tree: () => ({ variety: '' }), bush: () => ({ variety: '' }), tank: () => ({ volume: 1000, shape: 'cube' }), sprinkler: () => ({ flow: 300 }),
+  tree: () => ({ variety: '' }), bush: () => ({ variety: '' }), tank: () => ({ volume: 1000, shape: 'cube' }), sprinkler: () => ({ flow: 300 }), part: () => ({ kind: 'valve', ends: 'ff', size: '3/4', variant: 'coupler' }), tap: () => ({ size: '3/4', gender: 'm' }),
 };
-export function addPipe(p, points, d = 25) {
-  const o = { id: uid(), type: 'pipe', parentId: null, name: freeName(p, 'Труба'), d, points: points.map(q => q.map(v => round(v))) };
+export function addPipe(p, points, d = 25, extra = {}) {
+  const o = { id: uid(), type: 'pipe', parentId: null, name: freeName(p, extra.kind && extra.kind !== 'pe' ? PIPE_KINDS[extra.kind].name.replace(/ \(.*/, '') : 'Труба'), kind: 'pe', pn: '6', d, ...PIPE_KINDS[extra.kind]?.emit, ...extra, points: points.map(q => q.map(v => round(v))) };
   p.objects.push(o); return o;
 }
 export function addObject(p, type, rect, name, extra) {
@@ -355,13 +355,18 @@ export function parseProject(input) {
     const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
     if (o.type === 'pipe') {
       const pts = arr(o.points, w); if (pts.length < 2 || pts.length > 500) bad(w);
-      return { ...n, d: PIPES.includes(o.d) ? o.d : 25, points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
+      const kind = one(o.kind, PIPE_KINDS, 'pe'), K = PIPE_KINDS[kind], e = K.emit;
+      return { ...n, kind, pn: ['6', '10', '16'].includes(o.pn) ? o.pn : '6', d: K.sizes.includes(o.d) ? o.d : K.d, ...(e ? { step: num(o.step ?? e.step, .05, 10, w), flow: num(o.flow ?? e.flow, 0, 1000, w) } : {}), points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
     }
     Object.assign(n, rect(o, w));
     if (o.type === 'cover' || o.type === 'path') n.material = one(o.material, MATERIALS, 'lawn');
     if (o.type === 'building') n.kind = one(o.kind, BUILDINGS, 'other');
     if (o.type === 'tree' || o.type === 'bush') n.variety = str(o.variety);
     if (o.type === 'tank') { n.volume = num(o.volume, 0, 1e6, "об'єм бака"); n.shape = one(o.shape, TANKS, 'round'); }
+    const thr = v => THREADS.includes(v) ? v : '3/4';
+    if (o.type === 'tank' && Object.hasOwn(TANK_OUT, o.out)) n.out = o.out;
+    if (o.type === 'tap') { n.size = thr(o.size); n.gender = o.gender === 'f' ? 'f' : 'm'; }
+    if (o.type === 'part') Object.assign(n, { kind: one(o.kind, PARTS, 'valve'), ends: one(o.ends, ENDS, 'ff'), size: thr(o.size), variant: one(o.variant, VARIANTS, 'coupler') });
     if (o.type === 'sprinkler') n.flow = num(o.flow, 0, 1e5, 'витрата дощувача');
     return n;
   });
