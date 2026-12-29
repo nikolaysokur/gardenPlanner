@@ -5,10 +5,17 @@ export const SOURCES = {
   USUg: { name: 'Utah State University Extension, Garlic', url: 'https://extension.usu.edu/yardandgarden/research/garlic-in-the-garden' },
   USUs: { name: 'Utah State University Extension, Strawberries', url: 'https://extension.usu.edu/yardandgarden/research/strawberries-in-the-garden' },
   KSU: { name: 'Kansas State University, MF352 (сад і ягідники)', url: 'https://bookstore.ksre.ksu.edu/pubs/mf352.pdf' },
+  NCR: { name: 'North Central Regional Extension, NCR556 (багаторічні квіти)', url: 'https://sanweb.lib.msu.edu/DMC/extension_publications/NCR556/NCR556.pdf' },
+  UNL: { name: 'University of Nebraska–Lincoln Extension, G1742 (цибулинні)', url: 'https://extensionpubs.unl.edu/publication/g1742/2007/html/view' },
+  CSU: { name: 'Colorado State University Extension (гладіолуси)', url: 'https://extension.colostate.edu/resource/spring-planted-bulbs-corms-and-roots' },
+  MSU: { name: 'Mississippi State University Extension (троянди)', url: 'https://extension.msstate.edu/lawn-and-garden/flower-gardens/site-selection-bed-preparation-and-planting-roses' },
+  MT: { name: 'Montana State University Extension (циннії)', url: 'https://www.montana.edu/extension/powderriver/documents/flowers/MT199501AG.pdf' },
   RU: { name: 'Rutgers Cooperative Extension, FS129', url: 'https://extension.rutgers.edu/fs129' },
 };
 const c = (id, name, color, row, hole, src = 'MU', note = '') =>
   ({ id, name, color, rowSpacing: row, holeSpacing: hole, margin: hole >= 0.3 ? 0.25 : 0.1, src, note });
+/** Квітка: одна відстань в обидва боки; h: висота, м. Без src відстань вибрано умовно. */
+const fl = (id, name, color, step, h, src = null) => ({ id, name, color, rowSpacing: step, holeSpacing: step, margin: .1, src, note: src ? '' : 'відстань умовна', flower: true, h });
 export const CROPS = [
   c('tomato', 'Томат', '#d8402a', 1.05, 0.45, 'MU', 'на опорі'),
   c('pepper', 'Перець', '#e8792b', 0.75, 0.45),
@@ -35,6 +42,10 @@ export const CROPS = [
   c('strawberry', 'Полуниця', '#e2304a', 0.3, 0.3, 'USUs', 'загущена посадка без вусів'),
   c('raspberry', 'Малина', '#c8324f', 1.8, 0.75, 'KSU', 'червона'),
   c('blackberry', 'Ожина', '#54407a', 2.1, 0.9, 'KSU', 'пряморосла'),
+  fl('marigold', 'Чорнобривці', '#f29a1f', .25, .4), fl('petunia', 'Петунія', '#b04fc0', .3, .35), fl('zinnia', 'Цинія', '#e8476a', .45, .8, 'MT'), fl('cosmos', 'Космея', '#e58ac0', .3, 1), fl('aster', 'Айстра', '#7d6fd0', .25, .55),
+  fl('snapdragon', 'Ротики', '#f0728a', .25, .5), fl('salvia', 'Сальвія', '#d3302f', .3, .4), fl('begonia', 'Бегонія', '#ef6f6c', .2, .3), fl('pansy', 'Братки', '#5a49b8', .15, .2), fl('nasturtium', 'Настурція', '#f27b2c', .3, .35), fl('sunflower', 'Соняшник', '#f0c22b', .45, 2),
+  fl('tulip', 'Тюльпан', '#e23b57', .15, .5, 'UNL'), fl('narcissus', 'Нарцис', '#f3d64a', .15, .4, 'UNL'), fl('hyacinth', 'Гіацинт', '#6f7fe0', .2, .2, 'UNL'), fl('crocus', 'Крокус', '#9a6bd1', .1, .1, 'UNL'), fl('allium', 'Алліум', '#a05cc0', .3, 1, 'UNL'), fl('lily', 'Лілія', '#f4a68c', .3, .9), fl('gladiolus', 'Гладіолус', '#ea5f7e', .15, .9, 'CSU'), fl('dahlia', 'Жоржина', '#c2255c', .6, 1.1),
+  fl('rose', 'Троянда', '#d6204a', .9, 1, 'MSU'), fl('peony', 'Півонія', '#e77fa8', .75, .75, 'NCR'), fl('iris', 'Ірис', '#6a5acd', .35, .7, 'NCR'), fl('daylily', 'Лілійник', '#f08c3a', .7, .8, 'NCR'), fl('lavender', 'Лаванда', '#8f7fd6', .45, .5, 'NCR'), fl('phlox', 'Флокс', '#d96fc0', .45, .9, 'NCR'), fl('mum', 'Хризантема', '#d9a21f', .6, .7, 'NCR'), fl('hosta', 'Хоста', '#5f9e6e', .8, .6, 'NCR'), fl('echinacea', 'Ехінацея', '#c9649b', .5, 1.1, 'NCR'),
   { id: 'custom', name: 'Інша культура', color: '#5b8fd0', rowSpacing: 0.5, holeSpacing: 0.3, margin: 0.25, src: null, note: '' },
 ];
 export const cropById = id => CROPS.find(k => k.id === id) || CROPS[CROPS.length - 1];
@@ -55,10 +66,10 @@ export const TYPES = {
   sprinkler: { name: 'Дощувач', layer: 'water', w: 6, h: 6, round: true, inHouse: true },
   part: { name: 'Арматура', layer: 'water', w: 0.3, h: 0.3, round: true, inHouse: true, hidden: true },
 };
-/** Кнопки, що додають покриття з готовим матеріалом. */
+/** Кнопки з готовими налаштуваннями. */
 export const PRESETS = { outtree: { name: 'Дерево за межею', type: 'tree', d: 5, after: 'building', stamp: true }, outbuild: { name: 'Споруда за межею', type: 'building', after: 'building' },
   wild: { name: 'Необроблена', type: 'cover', after: 'cover' },
-  raspberry: { name: 'Малина', type: 'bush', after: 'bush', stamp: true }, blackberry: { name: 'Ожина', type: 'bush', after: 'bush', stamp: true } };
+  flowerbed: { name: 'Клумба', type: 'bed', after: 'bed', crop: 'marigold' }, flower: { name: 'Квіти поштучно', pick: 'Троянда', type: 'bush', after: 'bush', stamp: true } };
 /** Знизу догори. */
 export const LAYERS = { covers: 'Покриття', paths: 'Доріжки', builds: 'Споруди', beds: 'Грядки', garden: 'Сад', water: 'Полив', notes: 'Виноски' };
 export const LAYER_COLOR = { covers: '#a6c98c', paths: '#c8ba9b', builds: '#84bcc1', beds: '#b18c63', garden: '#4f9461', water: '#6da7c4', notes: '#c8ac5e' };
@@ -78,6 +89,8 @@ export const FRUIT = [
   f('Слива', 'tree', 4.5, 4.5, 3.5, 'карликова'), f('Персик', 'tree', 6, 6, 4.5), f('Абрикос', 'tree', 7.5, 7.5, 5), f('Горіх', 'tree', 10, 10, 8, '', '', null),
   f('Виноград', 'bush', 2.4, 2.4, 1.5, '', '#6b4a8f'), f('Малина', 'bush', 1.8, 0.75, 0.7, 'червона', '#c8324f'), f('Ожина', 'bush', 2.1, 0.9, 0.8, 'пряморосла', '#3d2f5c'),
   f('Смородина', 'bush', 1.5, 1.5, 1.2, '', '#8f2438'), f('Аґрус', 'bush', 1.8, 1.5, 1.2, '', '#a9b84a'), f('Лохина', 'bush', 3, 1.2, 1.1, 'високоросла', '#4a5fa5'),
+  ...[['Троянда', .9, .8, '#d6204a', 'MSU'], ['Півонія', .75, .7, '#e77fa8', 'NCR'], ['Гортензія', 1.5, 1.3, '#8fa6e8', null], ['Лаванда', .45, .4, '#8f7fd6', 'NCR'], ['Жоржина', .6, .55, '#c2255c', null], ['Лілійник', .7, .6, '#f08c3a', 'NCR'], ['Хоста', .8, .75, '#a9cf9c', 'NCR'], ['Хризантема', .6, .55, '#d9a21f', 'NCR']]
+    .map(([n, s, d, color, src]) => ({ ...f(n, 'bush', s, s, d, '', color, src), flower: true })),
 ];
 export const PLANTS = FRUIT.map(k => k.name);
 export const fruitByName = n => FRUIT.find(k => n.startsWith(k.name));

@@ -1,9 +1,10 @@
 // Рамка, групи, засадження площі, посадка по одному.
+const quiet = require('./quiet.cjs');
 const { chromium, devices } = require(process.env.PW || 'playwright'); const assert = require('assert');
 const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
 (async () => {
  const b = await chromium.launch(), errs = [];
- const page = async o => { const c = await b.newContext(o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(400); return p; };
+ const page = async o => { const c = await quiet(b, o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(400); return p; };
  const S = async p => { await p.waitForTimeout(380); return p.evaluate(() => JSON.parse(localStorage['garden:p:' + localStorage['garden:last']])); };
  const shot = (p, n) => p.screenshot({ path: out + n + '.png' });
  const grid = async p => { const box = await p.locator('#plan').boundingBox(), [vx, vy, s] = (await p.getAttribute('#plan', 'data-view')).split(',').map(Number); return (x, y) => [box.x + (x - vx) * s, box.y + (y - vy) * s]; };
@@ -28,8 +29,8 @@ const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS |
   await p.keyboard.press('Escape'); await p.click('[data-add=cover]'); await p.fill('#f-x', '1'); await p.press('#f-x', 'Enter'); await p.fill('#f-y', '15'); await p.press('#f-y', 'Enter'); await p.fill('#f-w', '10'); await p.press('#f-w', 'Enter');
   await p.click('#gard summary'); await p.selectOption('#f-gname', 'Малина'); await p.waitForTimeout(60); await p.click('[data-a=garden]'); s = await S(p); const n = s.objects.filter(o => o.name === 'Малина').length; assert.ok(n > 20, n);
   // по одному: малина ще двічі, ожина один раз
-  await p.click('[data-add=raspberry]'); await p.mouse.click(...at(20.3, 20.1)); await p.mouse.click(...at(22.7, 21.4)); await p.waitForTimeout(80); assert.equal(await p.textContent('#pipeno'), 'Готово'); await p.click('#pipeno'); await p.click('[data-add=blackberry]'); await p.mouse.click(...at(25, 25)); await p.keyboard.press('Escape'); s = await S(p);
-  assert.equal(s.objects.filter(o => o.name === 'Малина').length, n + 2); assert.equal(s.objects.filter(o => o.name === 'Ожина').length, 1); assert.ok(!await p.isVisible('#pipebar'));
+  await p.click('[data-add=bush]'); await p.waitForTimeout(80); await p.selectOption('#f-species', 'Малина'); await p.click('[data-a=more1]'); await p.mouse.click(...at(20.3, 20.1)); await p.mouse.click(...at(22.7, 21.4)); await p.waitForTimeout(80); assert.equal(await p.textContent('#pipeno'), 'Готово'); await p.selectOption('#pipesel', 'Ожина'); await p.mouse.click(...at(25, 25)); await p.keyboard.press('Escape'); s = await S(p);
+  assert.equal(s.objects.filter(o => o.name === 'Малина').length, n + 3); assert.equal(s.objects.filter(o => o.name === 'Ожина').length, 1); assert.ok(!await p.isVisible('#pipebar'));
   await p.click('[data-add=bed]'); await p.click('[data-a=addSec]'); await p.selectOption('#f-cropId', 'raspberry'); s = await S(p); assert.equal(s.sections.at(-1).cropId, 'raspberry'); assert.equal(await p.textContent('.card > b'), '5');
   await p.click('#plot'); await p.waitForTimeout(100); await shot(p, 'g4'); await p.click('[data-a=same][data-id="Вишня"]'); await p.waitForTimeout(60); assert.match(await p.textContent('#panel'), /8 об’єктів/);
   await p.click('#undo'); await p.waitForTimeout(60);
@@ -37,7 +38,7 @@ const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS |
  };
  const phone = async () => {
   const p = await page({ ...devices['iPhone 13'], defaultBrowserType: undefined }); let at = await grid(p); await p.tap('#frame'); await p.touchscreen.tap(...at(3.1, 3.3)); await p.touchscreen.tap(...at(8.3, 3.3)); await p.waitForTimeout(150); assert.match(await p.textContent('#panel'), /2 об’єкти/); await shot(p, 'g5');
-  await p.tap('[data-a=gclear]'); await p.tap('[data-add=raspberry]'); await p.touchscreen.tap(...at(13, 13.6)); await p.waitForTimeout(100); const s = await S(p); assert.equal(s.objects.filter(o => o.name === 'Малина').length, 1); await shot(p, 'g6'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await p.tap('[data-a=gclear]'); await p.tap('[data-add=bush]'); await p.selectOption('#f-species', 'Малина'); await p.tap('[data-a=more1]'); await p.touchscreen.tap(...at(13, 13.6)); await p.waitForTimeout(100); const s = await S(p); assert.equal(s.objects.filter(o => o.name === 'Малина').length, 2); await shot(p, 'g6'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
  };
  await Promise.all([desk(), phone()]);
  console.log('errors', errs); await b.close(); assert.equal(errs.length, 0); console.log('OK');

@@ -1,9 +1,10 @@
 // Розділ водопроводу в браузері.
+const quiet = require('./quiet.cjs');
 const { chromium, devices } = require(process.env.PW || 'playwright'); const assert = require('assert');
 const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
 (async () => {
  const b = await chromium.launch(), errs = [];
- const page = async o => { const c = await b.newContext(o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(400); return p; };
+ const page = async o => { const c = await quiet(b, o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); await p.goto(U); await p.waitForTimeout(400); return p; };
  const S = async p => { await p.waitForTimeout(380); return p.evaluate(() => JSON.parse(localStorage['garden:p:' + localStorage['garden:last']])); };
  const shot = (p, n) => p.screenshot({ path: out + n + '.png' });
  const grid = async p => { const box = await p.locator('#plan').boundingBox(), [vx, vy, s] = (await p.getAttribute('#plan', 'data-view')).split(',').map(Number); return (x, y) => [box.x + (x - vx) * s, box.y + (y - vy) * s]; };

@@ -1,7 +1,8 @@
 // Сонце, сусідні дерева, база сортів у браузері. PW=шлях до playwright, URL=адреса сайту.
+const quiet = require('./quiet.cjs');
 const { chromium } = require(process.env.PW || 'playwright'), assert = require('assert'), URL = process.env.URL || 'http://localhost:8000/';
 (async () => {
-  const b = await chromium.launch(), errors = [], ctx = await b.newContext({ viewport: { width: 1300, height: 950 }, timezoneId: 'Europe/Kyiv' }), p = await ctx.newPage();
+  const b = await chromium.launch(), errors = [], ctx = await quiet(b, { viewport: { width: 1300, height: 950 }, timezoneId: 'Europe/Kyiv' }), p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e))); p.on('console', m => m.type() === 'error' && errors.push(m.text())); p.setDefaultTimeout(8000);
   const wait = n => p.waitForTimeout(n || 150), pix = () => p.evaluate(() => { const c = document.querySelector('canvas'); return c.toDataURL().length + ':' + c.toDataURL().slice(-3000); });
   const at = async (x, y) => { const [vx, vy, s] = (await p.locator('canvas').first().getAttribute('data-view')).split(',').map(Number), r = await p.locator('canvas').first().boundingBox(); return [r.x + (x - vx) * s, r.y + (y - vy) * s]; };
@@ -27,7 +28,7 @@ const { chromium } = require(process.env.PW || 'playwright'), assert = require('
   await p.click('#sunx'); const t = await p.evaluate(() => { const k = Object.keys(localStorage).map(n => localStorage[n]).find(v => v.includes('varieties')); const d = JSON.parse(k), P = d.project || d; const s = P.sections.find(q => q.cropId === 'tomato'), b = P.objects.find(o => o.id === s.bedId), g = b.parentId && P.objects.find(o => o.id === b.parentId); return [b.x + (g ? g.x : 0) + s.x + s.w / 2, b.y + (g ? g.y : 0) + s.y + .5]; });
   await p.mouse.click(...await at(...t)); await wait(); await p.fill('#f-variety', 'Де Барао'); await p.press('#f-variety', 'Tab'); await wait(300); const card = await p.innerText('#panel'); assert.match(card, /Урожай\s*\n?\s*[\d\s]+ кг/); await p.screenshot({ path: '/tmp/e2e/s4.png' });
   await wait(700); await p.reload(); await wait(500); await p.click('#panel [data-a=variety]'); await p.selectOption('#dbcrop', 'tomato'); assert.match(await p.innerText('#dlg'), /Де Барао/);
-  const m = await b.newContext({ viewport: { width: 390, height: 664 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, timezoneId: 'Europe/Kyiv' }), f = await m.newPage(); f.on('pageerror', e => errors.push(String(e)));
+  const m = await quiet(b, { viewport: { width: 390, height: 664 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, timezoneId: 'Europe/Kyiv' }), f = await m.newPage(); f.on('pageerror', e => errors.push(String(e)));
   await f.goto(URL); await f.waitForTimeout(400); await f.tap('#sun'); await f.waitForTimeout(4400); assert.ok(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.equal(await f.innerText('#griptext'), 'Показати панель'); await f.screenshot({ path: '/tmp/e2e/s5.png' });
   await b.close(); console.log('errors', errors); assert.equal(errors.length, 0); console.log('OK');
 })().catch(e => { console.log(e); process.exit(1); });

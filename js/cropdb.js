@@ -1,6 +1,6 @@
 // База: висота й урожайність культур, власні сорти. Усі числа орієнтовні, свій сорт має перевагу над довідником.
 import { cropById, fruitByName } from './catalog.js';
-import { layoutOf, label, sectionsOf, outside } from './model.js';
+import { layoutOf, cropName, mixOf, sectionsOf, outside } from './model.js';
 
 export const YIELD_SOURCES = {
   TAMU: { name: 'Texas A&M AgriLife Extension, EHT-077 (урожайність, висота)', url: 'https://aggie-horticulture.tamu.edu/vegetable/files/2013/09/EHT-077.pdf' },
@@ -17,9 +17,10 @@ const V = {
 const F = {
   Яблуня: [4, 95, 190], Груша: [4, 23, 68], Вишня: [3.5, 7, 10], Черешня: [5, 20, 41], Слива: [3.5, 25, 51], Персик: [4, 65, 109], Абрикос: [5, 44, 87], Горіх: [9],
   Виноград: [2, 4.5, 9], Малина: [1.5, .9, .9], Ожина: [1.5, .9, 1.2], Смородина: [1.3, 1.8, 3], Аґрус: [1.1, 3.4, 5.4], Лохина: [1.6, 4.5, 4.5],
+  Троянда: [1], Півонія: [.75], Гортензія: [1.3], Лаванда: [.5], Жоржина: [1.1], Лілійник: [.8], Хоста: [.6], Хризантема: [.7],
 };
 const info = (a = []) => ({ height: a[0] ?? .5, lo: a[1] ?? null, hi: a[2] ?? null, unit: a[3] || 'кг' });
-export const cropInfo = id => info(V[id]);
+export const cropInfo = id => info(V[id] || [cropById(id).h]);
 export const fruitInfo = name => { const k = fruitByName(name); return k ? info(F[k.name]) : null; };
 /** Ключ культури для сорту: id овочу або «fruit:Назва». */
 export const cropKey = o => 'cropId' in o ? o.cropId : `fruit:${fruitByName(o.name)?.name || o.name}`;
@@ -29,10 +30,15 @@ export const varietyOf = (p, o) => o.variety && (p.varieties || []).find(v => v.
 
 /** Прогноз для секції: { lo, hi, unit } або null. Густіше за довідник не дає більше з м², рідше не дає більше з рослини. */
 export function sectionYield(p, s) {
-  const l = layoutOf(p, s), v = varietyOf(p, s), i = cropInfo(s.cropId), c = cropById(s.cropId);
+  const l = mixOf(p, s).map(k => partYield(p, s, k)).filter(Boolean); if (!l.length) return null;
+  return { lo: l.reduce((a, y) => a + y.lo, 0), hi: l.reduce((a, y) => a + y.hi, 0), unit: l[0].unit, own: l.every(y => y.own) };
+}
+/** Частина секції з одним сортом. */
+function partYield(p, s, part) {
+  const l = part, v = varietyOf(p, { cropId: s.cropId, variety: part.name }), i = cropInfo(s.cropId), c = cropById(s.cropId);
   if (v?.kg) return { lo: l.plants * v.kg, hi: l.plants * v.kg, unit: 'кг', own: true };
   if (i.lo === null) return null;
-  const a = Math.min(s.w * s.h, l.holes * Math.min(s.rowSpacing * s.holeSpacing, c.rowSpacing * c.holeSpacing)); return { lo: a * i.lo, hi: a * i.hi, unit: i.unit };
+  const all = layoutOf(p, s).holes || 1, a = Math.min(s.w * s.h * l.holes / all, l.holes * Math.min(s.rowSpacing * s.holeSpacing, c.rowSpacing * c.holeSpacing)); return { lo: a * i.lo, hi: a * i.hi, unit: i.unit };
 }
 export function plantYield(p, o) {
   const v = varietyOf(p, o); if (v?.kg) return { lo: v.kg, hi: v.kg, unit: 'кг', own: true };
@@ -41,7 +47,7 @@ export function plantYield(p, o) {
 /** Усе, що росте цього сезону, по культурах. */
 export function harvest(p) {
   const rows = new Map(), add = (n, y) => { if (!y) return; const k = `${n}|${y.unit}`, r = rows.get(k) || { name: n, unit: y.unit, lo: 0, hi: 0 }; r.lo += y.lo; r.hi += y.hi; rows.set(k, r); };
-  for (const o of p.objects) if (o.type === 'bed') for (const s of sectionsOf(p, o.id)) add(label(s), sectionYield(p, s)); else if ((o.type === 'tree' || o.type === 'bush') && !outside(p, o)) add(o.name + (o.variety ? `, ${o.variety}` : ''), plantYield(p, o));
+  for (const o of p.objects) if (o.type === 'bed') for (const s of sectionsOf(p, o.id)) for (const k of mixOf(p, s)) add(k.name ? `${cropName(s)}, ${k.name}` : cropName(s), partYield(p, s, k)); else if ((o.type === 'tree' || o.type === 'bush') && !outside(p, o)) add(o.name + (o.variety ? `, ${o.variety}` : ''), plantYield(p, o));
   return [...rows.values()].sort((a, b) => b.hi - a.hi);
 }
 const BUILT = { house: 6, shed: 2.5, garage: 2.7, kitchen: 3, coop: 2, compost: 1, terrace: 2.7, other: 2.5 };

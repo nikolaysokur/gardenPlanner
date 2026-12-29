@@ -1,6 +1,6 @@
 // Малювання плану. Одна секція = один шлях на canvas, лише видимі ряди й лунки.
 import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
-import { isRound, pinned, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
+import { isRound, pinned, plotPoly, absRect, layoutOf, sectionsOf, marksOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
 import { shadows, sunDir } from './sun.js';
@@ -53,7 +53,7 @@ function shade(ctx, p, sun, { W, H, dpr, v }) {
   };
   lay(false, .4); if (list.some(s => s.soft)) lay(true, .12);
 }
-export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null, plumb = false, joint = null, sun = null }) {
+export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null, marking = false, plumb = false, joint = null, sun = null }) {
   const on = k => !p.layers[k]?.hide;
   const X = x => (x - v.x) * v.s, Y = y => (y - v.y) * v.s;
   const box = r => [X(r.x), Y(r.y), r.w * v.s, r.h * v.s];
@@ -91,7 +91,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.restore();
   }
   const all = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
-  const seeT = p.labels?.hide ? 0 : p.labels?.alpha ?? 1; // підписи об'єктів: 0 сховано, 1 суцільні
+  const seeT = marking || p.labels?.hide ? 0 : p.labels?.alpha ?? 1; // підписи об'єктів: 0 сховано, 1 суцільні
   const tag = (t, x, y) => { if (!seeT) return; const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94 * seeT; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = seeT; text(t, x, y + 1, 13, '#3b4a40'); ctx.globalAlpha = 1; };
   const named = (o, r, min = 30) => { const [x, y, w, h] = box(r); if (w > width(o.name, 13) + 16 && h > min) tag(o.name, x + w / 2, y + Math.min(18, h / 2)); else if (h > width(o.name, 13) + 16 && w > min - 8) { ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-Math.PI / 2); tag(o.name, 0, 0); ctx.restore(); } };
   const labels = [];
@@ -155,7 +155,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
       const sr = { x: r.x + s.x, y: r.y + s.y, w: s.w, h: s.h }, [sx, sy, sw, sh] = box(sr);
       ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, sw, sh); ctx.clip();
       ctx.fillStyle = s.color; ctx.globalAlpha = .28; ctx.fillRect(sx, sy, sw, sh); ctx.globalAlpha = 1;
-      drawHoles(ctx, layoutOf(p, s), s, r, v, view);
+      drawHoles(ctx, layoutOf(p, s), s, r, v, view); drawMarks(ctx, layoutOf(p, s), s, marksOf(p, s), r, v);
       ctx.restore();
       if (s.w < o.w || s.h < o.h) { ctx.strokeStyle = C.ui; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.strokeRect(sx, sy, sw, sh); ctx.setLineDash([]); }
     }
@@ -261,8 +261,8 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
     if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }
   }
-  const held = pinned(p, sel); let after = null;
-  if (held) { // замок біля вибраного закріпленого об'єкта
+  const held = pinned(p, sel) || marking; let after = null;
+  if (held && !marking) { // замок біля вибраного закріпленого об'єкта
     const r = absRect(p, sel), x = X(r.x + r.w), y = Y(r.y); after = () => { ctx.fillStyle = C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = C.accent; ctx.fillRect(x - 5, y - 1, 10, 7); ctx.beginPath(); ctx.arc(x, y - 1, 3.5, Math.PI, 0); ctx.stroke(); };
   }
   if (sel?.type === 'pipe') {
@@ -281,6 +281,15 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const bar = [0.5, 1, 2, 5, 10, 20, 50, 100, 200].find(k => k * v.s > 50) || 200, by = H - 18;
   ctx.strokeStyle = '#7b8a80'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(14, by - 6); ctx.lineTo(14, by); ctx.lineTo(14 + bar * v.s, by); ctx.lineTo(14 + bar * v.s, by - 6); ctx.stroke();
   text(`${nf(bar)} м`, 14 + bar * v.s / 2, by - 12, 13, '#5c6b62', { w: 400 });
+}
+/** Позначені сорти: лунка кольору сорту з його номером. */
+function drawMarks(ctx, l, s, marks, bed, v) {
+  const rad = Math.max(2, Math.min(s.rowSpacing, s.holeSpacing) * .44 * v.s, Math.min(6, l.step * v.s * .5)), big = rad >= 6.5;
+  marks.forEach((m, i) => {
+    ctx.fillStyle = m.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); const at = m.keys.map(k => { const [a, b] = k.split(':'), r = l.rows[a]; return [(bed.x + r.x + l.dx * l.step * b - v.x) * v.s, (bed.y + r.y + l.dy * l.step * b - v.y) * v.s]; });
+    for (const [x, y] of at) { ctx.moveTo(x + rad, y); ctx.arc(x, y, rad, 0, 7); } ctx.fill(); if (big) ctx.stroke();
+    if (big) { ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.min(16, Math.round(rad * 1.2))}px Inter, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; for (const [x, y] of at) ctx.fillText(i + 1, x, y + .5); }
+  });
 }
 function drawHoles(ctx, l, s, bed, v, view) {
   if (!l.rows.length) return;

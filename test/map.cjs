@@ -1,11 +1,12 @@
 // Мапа, форма ділянки, рулетка. Мережу підмінено: тайли й пошук повертає сам тест.
+const quiet = require('./quiet.cjs');
 const { chromium, devices } = require(process.env.PW || 'playwright'); const assert = require('assert');
 const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
 const svg = t => `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#5d7a48" stroke="#8aa474"/><text x="20" y="40" fill="#fff">${t}</text></svg>`;
 (async () => {
  const b = await chromium.launch(), errs = [];
  const page = async (o, net = true) => {
-  const c = await b.newContext(o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); const urls = p.urls = [];
+  const c = await quiet(b, o), p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); const urls = p.urls = [];
   await c.route(/arcgisonline/, r => { const u = r.request().url(); urls.push(u); const z = +/tile\/(\d+)/.exec(u)[1]; return !net ? r.abort() : z > 18 ? r.fulfill({ status: 404 }) : r.fulfill({ contentType: 'image/svg+xml', body: svg(/tile\/(.*)\?/.exec(u)[1]) }); });
   await c.route(/nominatim/, r => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '[{"display_name":"Тестове, Львівська область","lat":"49.8419","lon":"24.0315"}]' }));
   await p.goto(U); await p.waitForTimeout(400); return p;

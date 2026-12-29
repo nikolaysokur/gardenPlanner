@@ -49,7 +49,7 @@ test('пошкоджені файли відхиляються', () => {
   bad(p => p.schemaVersion = 9); bad(p => p.sections[0].rowSpacing = 0); bad(p => p.sections[0].bedId = 'x'); bad(p => p.objects[1].id = p.objects[0].id);
   bad(p => p.objects[0].parentId = p.objects[0].id); bad(p => p.objects[0].id = '"><img>'); bad(p => p.seasons = []); bad(p => p.objects[0].w = null);
 });
-test('каталог: кожна культура має джерело', () => { for (const c of CROPS) if (c.id !== 'custom') assert.ok(SOURCES[c.src], c.id); });
+test('каталог: кожна культура має джерело', () => { for (const c of CROPS) if (c.id !== 'custom') assert.ok(SOURCES[c.src] || c.flower && /умовна/.test(c.note), c.id); });
 
 const v1 = { app: 'garden-planner', schemaVersion: 1, id: 'p1', name: 'Старий', plot: { w: 10, h: 10 }, seasons: [{ id: 's', year: 2027, name: '2027' }], activeSeasonId: 's',
   objects: [{ id: 'b', type: 'bed', parentId: null, name: 'Г', x: 1, y: 1, w: 4, h: 1 }],

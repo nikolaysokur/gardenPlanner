@@ -48,3 +48,19 @@ test('закріплене не рухається групою, копія ві
 test('підписи: налаштування зберігається, старі файли без нього відкриваються', () => {
   const p = plan(); assert.equal(M.parseProject(JSON.stringify(p)).labels, undefined); p.labels = { hide: true, alpha: .4 }; assert.deepEqual(M.parseProject(JSON.stringify(p)).labels, { hide: true, alpha: .4 });
 });
+test('сорти по лунках: підсумки, урожай, поворот, поділ, файл', () => {
+  const p = plan(), b = M.addObject(p, 'bed', { x: 1, y: 1, w: 6, h: 2 }), s = M.addSection(p, b); Object.assign(s, { rowSpacing: .5, holeSpacing: .5, margins: [.25, .25, .25, .25] });
+  const all = M.holesOf(p, s), n = all.length, left = all.filter(h => h.x < 3).map(h => h.key); assert.equal(n, M.layoutOf(p, s).holes);
+  s.variety = 'Рома'; s.marks = [{ name: 'Де Барао', color: '#2f6fde', at: left }, { name: 'Чері', color: '#8e44ad', at: ['99:1'] }];
+  const mix = M.mixOf(p, s); assert.deepEqual(mix.map(m => [m.name, m.plants]), [['Рома', n - left.length], ['Де Барао', left.length]]);
+  assert.deepEqual(M.stats(p).crops.map(c => c.plants).reduce((a, c) => a + c), n);
+  const plain = { ...s, marks: undefined, variety: '' }, whole = sectionYield(p, plain); assert.ok(Math.abs(sectionYield(p, s).hi - whole.hi) < 1e-6);
+  p.varieties.push({ crop: s.cropId, name: 'Де Барао', kg: 5, height: null, row: null, hole: null, note: '' }); assert.equal(harvest(p).find(r => /Барао/.test(r.name)).lo, left.length * 5);
+  const q = M.parseProject(JSON.stringify(p)); assert.deepEqual(q.sections[0].marks, s.marks);
+  M.rotate90(p, b); const top = M.holesOf(p, s).filter(h => s.marks[0].at.includes(h.key)); assert.equal(top.length, left.length); assert.ok(top.every(h => h.y < 3), 'лівий бік став верхнім');
+  const k = M.splitSection(p, s); assert.equal(M.marksOf(p, s)[0].keys.length, M.layoutOf(p, s).holes); assert.equal(M.marksOf(p, k)[0].keys.length, 0);
+});
+test('нотатка об’єкта й посадки зберігається', () => {
+  const p = plan(), b = M.addObject(p, 'bed', { x: 1, y: 1, w: 4, h: 1 }), s = M.addSection(p, b, 'tulip'); b.note = 'гній восени'; s.note = 'з ринку';
+  const q = M.parseProject(JSON.stringify(p)); assert.equal(q.objects[0].note, 'гній восени'); assert.equal(q.sections[0].note, 'з ринку'); assert.equal(q.sections[0].cropId, 'tulip');
+});

@@ -80,7 +80,7 @@ export function absRect(p, o) {
   const u = origin(p, o);
   return { x: u.x + o.x, y: u.y + o.y, w: o.w, h: o.h };
 }
-const freeName = (p, base) => {
+export const freeName = (p, base) => {
   const used = new Set(p.objects.map(o => o.name));
   let i = 1; while (used.has(`${base} ${i}`)) i++;
   return `${base} ${i}`;
@@ -139,10 +139,12 @@ export function addSection(p, bed, cropId = 'tomato', rect = freeSlot(p, bed), e
 export function splitSection(p, s) {
   const along = s.w >= s.h, k = along ? 'w' : 'h', half = round(s[k] / 2);
   if (half < MIN_SIZE) return null;
+  const spots = markSpots(p, s);
   const n = { ...s, id: uid(), margins: [...s.margins], drip: s.drip && { ...s.drip } };
   n[along ? 'x' : 'y'] = round(s[along ? 'x' : 'y'] + half);
   n[k] = round(s[k] - half); s[k] = half;
-  p.sections.push(n);
+  p.sections.push(n); delete n.note;
+  if (spots) { remark(p, s, spots); remark(p, n, spots); }
   return n;
 }
 /** Задати абсолютний прямокутник об'єкта або секції, зберігши зміст узгодженим. */
@@ -179,12 +181,13 @@ export function setCircle(p, o, { cx, cy, d }) {
 export function rotate90(p, o) {
   const H = o.h;
   const turn = (k, parentH) => { const { x, y, w, h } = k; k.x = round(parentH - y - h); k.y = x; k.w = h; k.h = w; };
-  const spin = (bed, bh) => p.sections.forEach(s => { if (s.bedId === bed.id) { turn(s, bh); s.direction = (s.direction + 90) % 180; const [t, r, b, l] = s.margins; s.margins = [l, t, r, b]; } });
+  const later = [], spin = (bed, bh) => p.sections.forEach(s => { if (s.bedId === bed.id) { const q = markSpots(p, s); if (q) later.push([s, q.map(k => ({ ...k, x: bh - k.y, y: k.x }))]); turn(s, bh); s.direction = (s.direction + 90) % 180; const [t, r, b, l] = s.margins; s.margins = [l, t, r, b]; } });
   if (o.type === 'bed') spin(o, H);
   else for (const c of children(p, o.id)) { const ch = c.h; turn(c, H); spin(c, ch); }
   const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   [o.w, o.h] = [o.h, o.w];
   o.x = round(cx - o.w / 2, 2); o.y = round(cy - o.h / 2, 2);
+  later.forEach(([s, q]) => remark(p, s, q));
 }
 export function removeItem(p, id) {
   const ids = new Set([id, ...children(p, id).map(c => c.id)]);
@@ -262,6 +265,26 @@ export function layoutOf(p, s) {
   return value;
 }
 export const cropName = s => s.cropId === 'custom' ? s.customName || 'Інша культура' : cropById(s.cropId).name;
+/** Лунки секції: ключ «ряд:місце» та координати в грядці. Ряд 0 верхній або лівий. */
+export const holesOf = (p, s) => { const l = layoutOf(p, s); return l.rows.flatMap((r, i) => Array.from({ length: r.n }, (_, k) => ({ key: `${i}:${k}`, x: r.x + l.dx * l.step * k, y: r.y + l.dy * l.step * k }))); };
+/** Позначені сорти, що досі влучають у лунки: [{ name, color, keys }]. */
+export function marksOf(p, s) {
+  if (!s.marks?.length) return []; const rows = layoutOf(p, s).rows;
+  return s.marks.map(m => ({ ...m, keys: m.at.filter(k => { const [i, n] = k.split(':'); return rows[i] && +n < rows[i].n; }) }));
+}
+/** Склад секції по сортах: позначені лунки, а решта має сорт секції. */
+export function mixOf(p, s) {
+  const all = layoutOf(p, s).holes, out = marksOf(p, s).filter(m => m.keys.length).map(m => ({ name: m.name, color: m.color, holes: m.keys.length })), rest = all - out.reduce((a, m) => a + m.holes, 0);
+  if (rest > 0) { const same = out.find(m => m.name.toLowerCase() === s.variety.trim().toLowerCase()); if (same) same.holes += rest; else out.unshift({ name: s.variety, color: s.color, holes: rest }); }
+  return out.map(m => ({ ...m, plants: m.holes * s.plantsPerHole }));
+}
+/** Перенести позначки на лунки нової розкладки за місцем на грядці. from: [{ x, y, m }]. */
+function remark(p, s, from) {
+  const near = Math.min(s.rowSpacing, s.holeSpacing) * .6, marks = s.marks.map(m => ({ ...m, at: [] }));
+  for (const h of holesOf(p, s)) { let b = null, d = near; for (const q of from) { const e = dist([q.x, q.y], [h.x, h.y]); if (e < d) { d = e; b = q; } } if (b) marks[b.m].at.push(h.key); }
+  s.marks = marks;
+}
+const markSpots = (p, s) => { if (!s.marks?.length) return null; const at = new Map(s.marks.flatMap((m, i) => m.at.map(k => [k, i]))); return holesOf(p, s).filter(h => at.has(h.key)).map(h => ({ x: h.x, y: h.y, m: at.get(h.key) })); };
 export const label = s => cropName(s) + (s.variety ? `, ${s.variety}` : '');
 
 /**
@@ -293,8 +316,8 @@ export function stats(p, bedFilter = () => true) {
   for (const b of beds) {
     t.bedArea += b.w * b.h;
     for (const s of sectionsOf(p, b.id)) {
-      const l = layoutOf(p, s), k = label(s), r = rows.get(k) || { name: k, color: s.color, holes: 0, plants: 0 };
-      r.holes += l.holes; r.plants += l.plants; rows.set(k, r);
+      const l = layoutOf(p, s);
+      for (const m of mixOf(p, s)) { const k = cropName(s) + (m.name ? `, ${m.name}` : ''), r = rows.get(k) || { name: k, color: s.color, holes: 0, plants: 0 }; r.holes += m.holes; r.plants += m.plants; rows.set(k, r); }
       t.sections++; t.holes += l.holes; t.plants += l.plants;
     }
   }
@@ -358,12 +381,12 @@ export function parseProject(input) {
   }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');
-  const tall = (o, n) => { if (o.lock === true) n.lock = true; if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
+  const tall = (o, n) => { if (o.lock === true) n.lock = true; if (typeof o.note === 'string' && o.note) n.note = o.note.slice(0, 5000); if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
   const objects = arr(d.objects, "немає об'єктів").map(o => {
     if (!Object.hasOwn(TYPES, o?.type)) bad("невідомий тип об'єкта");
     const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
     if (o.type === 'pipe') {
-      if (o.lock === true) n.lock = true;
+      if (o.lock === true) n.lock = true; if (typeof o.note === 'string' && o.note) n.note = o.note.slice(0, 5000);
       const pts = arr(o.points, w); if (pts.length < 2 || pts.length > 500) bad(w);
       const kind = one(o.kind, PIPE_KINDS, 'pe'), K = PIPE_KINDS[kind], e = K.emit;
       return { ...n, kind, pn: ['6', '10', '16'].includes(o.pn) ? o.pn : '6', d: K.sizes.includes(o.d) ? o.d : K.d, ...(e ? { step: num(o.step ?? e.step, .05, 10, w), flow: num(o.flow ?? e.flow, 0, 1000, w) } : {}), points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
@@ -395,7 +418,8 @@ export function parseProject(input) {
       drip: s.drip ? { every: Math.round(num(s.drip.every, 1, 20, 'полив')), step: num(s.drip.step, 0.05, 10, 'полив'), flow: num(s.drip.flow, 0, 1000, 'полив'), side: s.drip.side === 'end' ? 'end' : 'start' } : null,
       color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : cropById(s.cropId).color,
       plantsPerHole: n, direction: num(s.direction ?? 0, -360, 360, 'напрямок рядів'), centered: !!s.centered,
-      offsetRow: num(s.offsetRow ?? 0, -100, 100, 'зсув рядів'), offsetHole: num(s.offsetHole ?? 0, -100, 100, 'зсув лунок') };
+      offsetRow: num(s.offsetRow ?? 0, -100, 100, 'зсув рядів'), offsetHole: num(s.offsetHole ?? 0, -100, 100, 'зсув лунок'),
+      ...(Array.isArray(s.marks) && s.marks.length ? { marks: s.marks.slice(0, 50).map(m => ({ name: str(m?.name).trim() || 'Сорт', color: /^#[0-9a-f]{6}$/i.test(m?.color) ? m.color : '#2f6fde', at: (Array.isArray(m?.at) ? m.at : []).filter(k => /^\d{1,5}:\d{1,6}$/.test(k)).slice(0, 20000) })) } : {}) };
   });
   const opt = (v, hi, w) => v === null || v === undefined ? null : num(v, 0, hi, w);
   const varieties = (Array.isArray(d.varieties) ? d.varieties : []).slice(0, 2000).filter(v => v && typeof v.crop === 'string' && str(v.name).trim()).map(v => ({ crop: str(v.crop), name: str(v.name).trim(), kg: opt(v.kg, 1e4, 'урожайність сорту'), height: opt(v.height, 100, 'висота сорту'), row: opt(v.row, 100, 'відстань сорту'), hole: opt(v.hole, 100, 'відстань сорту'), note: str(v.note) }));
