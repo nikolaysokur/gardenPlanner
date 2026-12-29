@@ -54,6 +54,8 @@ export function outside(p, o) {
   if (!['tree', 'bush', 'building'].includes(o.type)) return false;
   const r = absRect(p, o), x = r.x + r.w / 2, y = r.y + r.h / 2; return !inPoly([x, y], plotPoly(p), .01);
 }
+/** Закріплене: сам об'єкт, вміст закріпленої грядки або теплиця, у якій закріплено хоч одну грядку. */
+export const pinned = (p, o) => !!o && (isSection(o) ? pinned(p, byId(p, o.bedId)) : !!o.lock || children(p, o.id).some(c => c.lock));
 export const isRound = o => !!TYPES[o.type]?.round && o.shape !== 'cube';
 export const byId = (p, id) => p.objects.find(o => o.id === id) || p.sections.find(s => s.id === id) || null;
 export const isSection = o => !!o && 'bedId' in o;
@@ -192,6 +194,7 @@ export function removeItem(p, id) {
 export function duplicate(p, o) {
   const copy = (src, patch) => {
     const n = { ...src, id: uid(), name: src.type === 'tree' || src.type === 'bush' ? src.name : freeName(p, src.name.replace(/ \d+$/, '') || TYPES[src.type].name), ...patch };
+    delete n.lock; // копію одразу можна рухати
     if (n.points) n.points = n.points.map(([x, y]) => [round(x + 0.5), round(y + 0.5)]);
     p.objects.push(n);
     p.sections.filter(s => s.bedId === src.id).forEach(s => p.sections.push({ ...structuredClone(s), id: uid(), bedId: n.id }));
@@ -209,7 +212,7 @@ export function boundsOf(p, ids) {
   const a = ids.map(i => absRect(p, byId(p, i))), x = Math.min(...a.map(r => r.x)), y = Math.min(...a.map(r => r.y));
   return { x, y, w: Math.max(...a.map(r => r.x + r.w)) - x, h: Math.max(...a.map(r => r.y + r.h)) - y };
 }
-export function moveGroup(p, ids, dx, dy) { for (const i of ids) { const o = byId(p, i), r = absRect(p, o); setRect(p, o, { ...r, x: r.x + dx, y: r.y + dy }); } }
+export function moveGroup(p, ids, dx, dy) { for (const i of ids) { const o = byId(p, i); if (pinned(p, o)) continue; const r = absRect(p, o); setRect(p, o, { ...r, x: r.x + dx, y: r.y + dy }); } }
 /** Копії групи поруч: праворуч, якщо там ще ділянка, інакше знизу або з малим зсувом. Повертає id копій. */
 export function duplicateGroup(p, ids) {
   const b = boundsOf(p, ids), fits = (x, y) => x + b.w <= p.plot.w + 1e-6 && y + b.h <= p.plot.h + 1e-6;
@@ -355,11 +358,12 @@ export function parseProject(input) {
   }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');
-  const tall = (o, n) => { if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
+  const tall = (o, n) => { if (o.lock === true) n.lock = true; if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
   const objects = arr(d.objects, "немає об'єктів").map(o => {
     if (!Object.hasOwn(TYPES, o?.type)) bad("невідомий тип об'єкта");
     const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
     if (o.type === 'pipe') {
+      if (o.lock === true) n.lock = true;
       const pts = arr(o.points, w); if (pts.length < 2 || pts.length > 500) bad(w);
       const kind = one(o.kind, PIPE_KINDS, 'pe'), K = PIPE_KINDS[kind], e = K.emit;
       return { ...n, kind, pn: ['6', '10', '16'].includes(o.pn) ? o.pn : '6', d: K.sizes.includes(o.d) ? o.d : K.d, ...(e ? { step: num(o.step ?? e.step, .05, 10, w), flow: num(o.flow ?? e.flow, 0, 1000, w) } : {}), points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
@@ -398,7 +402,8 @@ export function parseProject(input) {
   const L = obj(d.layers), W = { ...WATER, ...obj(d.water) };
   const layers = Object.fromEntries(Object.keys(LAYERS).filter(k => L[k]).map(k => [k, { hide: !!L[k].hide, lock: !!L[k].lock }]));
   const water = { supply: W.supply === null ? null : num(W.supply, 1, 1e6, 'подача води'), minutes: num(W.minutes, 1, 1440, 'тривалість поливу'), reserve: num(W.reserve, 0, 100, 'запас'), headerD: PIPES.includes(W.headerD) ? W.headerD : 20 };
-  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), varieties, objects, sections, seasons,
+  const T = d.labels && typeof d.labels === 'object' ? { labels: { hide: !!d.labels.hide, alpha: num(d.labels.alpha ?? 1, .1, 1, 'прозорість підписів') } } : {};
+  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, ...T, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), varieties, objects, sections, seasons,
     activeSeasonId: sIds.has(d.activeSeasonId) ? d.activeSeasonId : seasons[0].id };
 }
 

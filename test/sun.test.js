@@ -39,3 +39,12 @@ test('урожай: довідник за площею, свій сорт за �
   const old = { ...p }; delete old.varieties; assert.deepEqual(M.parseProject(JSON.stringify(old)).varieties, []);
 });
 test('кожна культура має висоту', () => { for (const c of CROPS) assert.ok(cropInfo(c.id).height > 0, c.id); });
+test('закріплене не рухається групою, копія вільна, замок зберігається у файлі', () => {
+  const p = plan(), a = M.addPlant(p, { type: 'tree', name: 'Яблуня', d: 3 }, [5, 5]), b = M.addPlant(p, { type: 'tree', name: 'Груша', d: 3 }, [12, 5]); a.lock = true;
+  const x = a.x, y = b.x; M.moveGroup(p, [a.id, b.id], 1, 0); assert.equal(a.x, x); assert.equal(b.x, y + 1);
+  assert.equal(M.duplicate(p, a).lock, undefined); const q = M.parseProject(JSON.stringify(p)); assert.equal(q.objects[0].lock, true); assert.equal(q.objects[1].lock, undefined);
+  const g = M.addObject(p, 'greenhouse', { x: 1, y: 10, w: 6, h: 6 }), d = M.addObject(p, 'bed', { x: 2, y: 11, w: 1, h: 4 }); assert.equal(d.parentId, g.id); d.lock = true; assert.ok(M.pinned(p, g)); g.lock = true; delete d.lock; assert.ok(!M.pinned(p, d));
+});
+test('підписи: налаштування зберігається, старі файли без нього відкриваються', () => {
+  const p = plan(); assert.equal(M.parseProject(JSON.stringify(p)).labels, undefined); p.labels = { hide: true, alpha: .4 }; assert.deepEqual(M.parseProject(JSON.stringify(p)).labels, { hide: true, alpha: .4 });
+});

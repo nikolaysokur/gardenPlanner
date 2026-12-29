@@ -13,6 +13,13 @@ const { chromium } = require(process.env.PW || 'playwright'), assert = require('
   await p.selectOption('#sunm', '6'); await p.fill('#sund', '21'); await p.press('#sund', 'Tab'); await wait(); assert.match(await p.innerText('#suninfo'), /Схід \d:\d\d, захід 2\d:\d\d/);
   await p.locator('#sunt').evaluate(e => { e.value = 1140; e.dispatchEvent(new Event('input', { bubbles: true })); }); await wait(); assert.equal(await p.innerText('#sunclock'), '19:00'); await wait(4200); await p.screenshot({ path: '/tmp/e2e/s1.png' });
   const eve = await pix(); await p.click('#sunrun'); await wait(500); assert.notEqual(await pix(), eve); assert.equal(await p.innerText('#sunrun'), 'Стоп'); await p.click('#sunrun');
+  // замок: мишею, стрілками й Delete не зрушити; після відкріплення знову рухається
+  const X = () => p.inputValue('#f-cx'), pull = async () => { const c = await at(-3, 14); await p.mouse.move(...c); await p.mouse.down(); await p.mouse.move(c[0] - 30, c[1], { steps: 4 }); await p.mouse.up(); await wait(); };
+  const x0 = await X(); await p.click('[data-a=pin]'); await pull(); assert.equal(await X(), x0); await p.click('#fit'); await wait(); await p.locator('canvas').first().focus(); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('Delete'); await wait(); assert.equal(await X(), x0); await p.screenshot({ path: '/tmp/e2e/s6.png' });
+  await p.click('[data-a=pin]'); await wait(); await pull(); assert.notEqual(await X(), x0);
+  // підписи: прозорість і вимикач
+  const n1 = await pix(), range = p.locator('#layers [data-names]'); await range.evaluate(e => { e.value = 40; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }); await wait(); const n2 = await pix(); assert.notEqual(n1, n2); await p.locator('#layers').scrollIntoViewIfNeeded(); await p.screenshot({ path: '/tmp/e2e/s7.png' });
+  await p.click('#layers [data-a=names]'); await wait(); assert.notEqual(await pix(), n2); assert.ok(!await range.isVisible()); await p.click('#undo'); await wait(); assert.equal(await range.inputValue(), '40'); await p.click('#undo'); await wait(); assert.equal(await range.inputValue(), '100');
   await p.click('[data-add=outbuild]'); await wait(300); assert.match(await p.locator('#panel').innerText(), /За межами ділянки/); await p.screenshot({ path: '/tmp/e2e/s2.png' });
   await p.keyboard.press('Escape'); await wait(); const home = p.locator('#panel'); if (!/Урожай за сезон/.test(await home.innerText().catch(() => '')) && await p.locator('[data-a=close]').count()) await p.click('[data-a=close]');
   await wait(); assert.match((await home.innerText()).toLowerCase(), /урожай за сезон/);

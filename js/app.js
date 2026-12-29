@@ -138,7 +138,7 @@ function hit(w) {
   return null;
 }
 function hitHandle(q) {
-  const o = get(); if (!o || !free(o) || o.type === 'part' || still(o)) return null;
+  const o = get(); if (!o || !free(o) || o.type === 'part' || still(o) || M.pinned(P, o)) return null;
   if (o.type === 'pipe') { const k = knots(o, view).map(h => ({ ...h, d: Math.hypot(h.x - q.x, h.y - q.y) })).sort((a, b) => a.d - b.d || (a.mid ? 1 : -1))[0]; return k.d <= (touch ? 22 : 10) ? { ...k, knot: true, kx: 1, ky: 1 } : null; }
   const r = M.absRect(P, o), w = world(q), lim = touch ? 24 : 10;
   const best = handles(r, view, gap()).map(h => ({ ...h, d: Math.hypot(h.x - q.x, h.y - q.y) })).sort((a, b) => a.d - b.d)[0];
@@ -275,7 +275,8 @@ cv.addEventListener('pointerdown', e => {
     else if (o && !M.isSection(o) && inside(o, w) && (o.type === 'bed' || hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode2 = 'move';
     else if (!touch && (o = hit(w)) && o.type !== 'cover') mode2 = 'move'; // газон спершу вибирають, інакше не посунути план
   }
-  if (mode2 === 'move' && still(o)) mode2 = 'pan';
+  if (mode2 === 'move' && (still(o) || M.pinned(P, o))) mode2 = 'pan';
+  if (mode2 === 'group' && multi.every(i => M.pinned(P, M.byId(P, i)))) mode2 = 'pan';
   drag = { mode: mode2, at: q, view: { ...view }, moved: false, corner, at0: corner && [view.x + corner.x / view.s, view.y + corner.y / view.s], start: mode2 === 'measure' && rulerPoint(q), handle: h, id: o?.id, rect: o && M.absRect(P, o), before: JSON.stringify(P) };
 });
 cv.addEventListener('pointermove', e => {
@@ -286,7 +287,7 @@ cv.addEventListener('pointermove', e => {
     if (framing) { cv.style.cursor = 'crosshair'; return; }
     if (hand) cv.style.cursor = 'grab'; else if (trace) cv.style.cursor = 'crosshair';
     else if (shaping && P) cv.style.cursor = hitCorner(q) ? 'move' : 'grab';
-    else if (e.pointerType === 'mouse' && P) { const h = hitHandle(q), o = hit(world(q)); cv.style.cursor = h?.knot ? 'move' : h ? ({ '00': 'nwse', 22: 'nwse', 20: 'nesw', '02': 'nesw', 10: 'ns', 12: 'ns' }[`${h.kx}${h.ky}`] || 'ew') + '-resize' : o && (o.type !== 'cover' || o.id === sel) ? 'move' : 'grab'; }
+    else if (e.pointerType === 'mouse' && P) { const h = hitHandle(q), o = hit(world(q)); cv.style.cursor = h?.knot ? 'move' : h ? ({ '00': 'nwse', 22: 'nwse', 20: 'nesw', '02': 'nesw', 10: 'ns', 12: 'ns' }[`${h.kx}${h.ky}`] || 'ew') + '-resize' : o && !M.pinned(P, o) && (o.type !== 'cover' || o.id === sel) ? 'move' : 'grab'; }
     return;
   }
   pts.set(e.pointerId, q);
@@ -400,6 +401,7 @@ const actions = {
     const g = ensureGeo(); if (!g) { renderPanel(); $('layers').querySelector('[data-a=photo]').checked = false; openMap(); return toast('Обведіть ділянку на мапі, і знімок стане під план'); }
     if (!P.plot.geo?.show) photo.reset(); edit(() => { P.plot.geo = { ...g, show: !P.plot.geo?.show }; });
   },
+  names: () => edit(() => { const l = P.labels ||= { hide: false, alpha: 1 }; l.hide = !l.hide; }),
   hide: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.hide = !l.hide; if (sel && layerOf(get()).hide) sel = null; }),
   lock: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.lock = !l.lock; }),
   dripAll: () => { edit(() => P.sections.forEach(s => { if (s.seasonId === P.activeSeasonId && !s.drip) s.drip = { ...M.DRIP }; })); toast('Крапельний полив увімкнено на всіх грядках'); },
@@ -420,13 +422,15 @@ const actions = {
     ok ? select(sel) : toast('У теплиці немає місця для ще однієї грядки');
   },
   split: () => { const s = plant(); let n; edit(() => { n = M.splitSection(P, s); }); if (n) select(n.id); n ? toast('Поділено навпіл. Виберіть культуру для другої половини') : toast('Секція замала для поділу'); },
-  rotate: () => edit(() => { const o = get(); M.rotate90(P, o); M.reparent(P, o); }),
+  pin: () => { const o = get(), was = !!o.lock; edit(() => { if (was) delete o.lock; else o.lock = true; }); toast(was ? `${o.name}: відкріплено` : `${o.name}: закріплено, мишею не зсунути`); },
+  gpin: () => { const l = multi.map(i => M.byId(P, i)), on = !l.every(o => o.lock); edit(() => l.forEach(o => { if (on) o.lock = true; else delete o.lock; })); toast(on ? `Закріплено: ${l.length}` : `Відкріплено: ${l.length}`); },
+  rotate: () => { if (M.pinned(P, get())) return toast(HELD); edit(() => { const o = get(); M.rotate90(P, o); M.reparent(P, o); }); },
   dup: () => { edit(() => { sel = M.duplicate(P, get()).id; }); select(sel); },
-  del: () => { const o = get(), up = M.isSection(o) ? o.bedId : null; edit(() => M.removeItem(P, o.id)); select(up); toast('Видалено. Повернути можна стрілкою «Скасувати»'); },
+  del: () => { if (M.pinned(P, get())) return toast(HELD); const o = get(), up = M.isSection(o) ? o.bedId : null; edit(() => M.removeItem(P, o.id)); select(up); toast('Видалено. Повернути можна стрілкою «Скасувати»'); },
   unplant: () => { const s = plant(); edit(() => M.removeItem(P, s.id)); toast('Посадку прибрано, грядка залишилася'); },
   season: () => dialog('season'), mode: m => setMode(m), jdone: () => select(null),
   gdup: () => { let l; edit(() => { l = M.duplicateGroup(P, multi); }); setGroup(l); zone = null; refresh(); toast('Копії вибрано: перетягніть їх, куди треба'); },
-  gdel: () => { const n = multi.length; edit(() => multi.forEach(i => M.removeItem(P, i))); select(null); toast(`Видалено: ${n}. Повернути можна стрілкою «Скасувати»`); },
+  gdel: () => { const l = multi.filter(i => !M.pinned(P, M.byId(P, i))), n = l.length, k = multi.length - n; if (!n) return toast(HELD); edit(() => l.forEach(i => M.removeItem(P, i))); select(null); toast(`Видалено: ${n}.${k ? ` Закріплених лишилося: ${k}.` : ''} Повернути можна стрілкою «Скасувати»`); },
   gclear: () => select(null),
   same: name => { select(null); setGroup(P.objects.filter(o => o.name === name && free(o)).map(o => o.id)); refresh(); },
   stampIt: () => setStamp(gar), more1: () => { const o = get(); setStamp({ type: o.type, name: o.name, d: o.w }); },
@@ -456,7 +460,7 @@ document.addEventListener('keydown', e => {
   if (e.target !== cv) return;
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return actions.del(); }
   const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
-  if (d) { e.preventDefault(); const g = grid() || .01; edit(() => { const r = M.absRect(P, o); M.setRect(P, o, { ...r, x: r.x + d[0] * g, y: r.y + d[1] * g }); M.reparent(P, o); }); }
+  if (d) { e.preventDefault(); if (M.pinned(P, o)) return toast(HELD); const g = grid() || .01; edit(() => { const r = M.absRect(P, o); M.setRect(P, o, { ...r, x: r.x + d[0] * g, y: r.y + d[1] * g }); M.reparent(P, o); }); }
 });
 
 /* ---------- панель ---------- */
@@ -474,8 +478,11 @@ const table = (h, rows) => `<table><tr>${h.map(t => `<th>${t}</th>`).join('')}</
 const m2 = v => `${nf(v, 1)} м²`;
 const range = y => y ? `${nf(y.lo, y.hi < 10 ? 1 : 0)}${y.hi - y.lo > .05 ? `–${nf(y.hi, y.hi < 10 ? 1 : 0)}` : ''} ${y.unit}` : '';
 const tallTypes = ['building', 'greenhouse', 'tree', 'bush', 'tank'];
+const HELD = 'Об’єкт закріплено. Натисніть замок у властивостях, щоб відкріпити';
+const pinBtn = o => `<button class="pin" data-a="pin" aria-pressed="${!!o.lock}" aria-label="Закріпити" title="${o.lock ? 'Відкріпити' : 'Закріпити, щоб не зсунути'}">${svg(o.lock ? LOCK : UNLOCK)}</button>`;
 const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', UNLOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7-2"/>';
-const layersHTML = () => `<div class="lay"><label><input type="checkbox" data-a="photo" ${P.plot.geo?.show ? 'checked' : ''}><i style="background:#5d7a48"></i>Знімок</label></div>` + Object.entries(LAYERS).map(([k, n]) => { const l = P.layers[k] || {}; return `<div class="lay"><label><input type="checkbox" data-a="hide" data-id="${k}" ${l.hide ? '' : 'checked'}><i style="background:${LAYER_COLOR[k]}"></i>${n}</label><button data-a="lock" data-id="${k}" aria-pressed="${!!l.lock}" aria-label="Закріпити шар ${n}" title="${l.lock ? 'Відкріпити' : 'Закріпити, щоб не зсунути'}">${svg(l.lock ? LOCK : UNLOCK)}</button></div>`; }).join('');
+const namesHTML = () => { const l = P.labels || { hide: false, alpha: 1 }; return `<div class="lay"><label><input type="checkbox" data-a="names" ${l.hide ? '' : 'checked'}><i style="background:#fffbf2;border:1px solid #b9b39f"></i>Підписи</label></div><label class="seen" ${l.hide ? 'hidden' : ''}><span>Видимість <b>${Math.round(l.alpha * 100)}%</b></span><input type="range" min="10" max="100" step="5" value="${Math.round(l.alpha * 100)}" data-names aria-label="Видимість підписів, %"></label>`; };
+const layersHTML = () => namesHTML() + `<div class="lay"><label><input type="checkbox" data-a="photo" ${P.plot.geo?.show ? 'checked' : ''}><i style="background:#5d7a48"></i>Знімок</label></div>` + Object.entries(LAYERS).map(([k, n]) => { const l = P.layers[k] || {}; return `<div class="lay"><label><input type="checkbox" data-a="hide" data-id="${k}" ${l.hide ? '' : 'checked'}><i style="background:${LAYER_COLOR[k]}"></i>${n}</label><button data-a="lock" data-id="${k}" aria-pressed="${!!l.lock}" aria-label="Закріпити шар ${n}" title="${l.lock ? 'Відкріпити' : 'Закріпити, щоб не зсунути'}">${svg(l.lock ? LOCK : UNLOCK)}</button></div>`; }).join('');
 const colorOf = o => o.type === 'building' ? BUILDINGS[o.kind].color : o.material ? MATERIALS[o.material].color : LAYER_COLOR[TYPES[o.type].layer];
 const sizeOf = o => o.type === 'pipe' ? `${nf(lineLength(o.points))} м` : M.isRound(o) ? `⌀ ${nf(o.w)} м` : `${nf(o.w)} × ${nf(o.h)} м`;
 const tabs = () => `<div class="tabs">${[['plan', 'Ділянка'], ['water', 'Полив'], ['mow', 'Покос']].map(([k, t]) => `<button data-a="tab" data-id="${k}" aria-pressed="${tab === k}">${t}</button>`).join('')}</div>`;
@@ -535,7 +542,7 @@ function thingHTML(o) {
   <div class="acts">${o.type === 'tree' || o.type === 'bush' ? btn('more1', 'Садити ще такі', 'main') : ''}${M.isRound(o) || o.type === 'pipe' || o.type === 'note' ? '' : btn('rotate', 'Повернути на 90°')}${btn('dup', 'Копія')}${btn('del', 'Видалити', 'del')}</div></div>`;
 }
 const rects = o => `<div class="row">${num('x', 'X', o.x)}${num('y', 'Y', o.y)}${num('w', 'Ширина', o.w)}${num('h', 'Довжина', o.h)}</div>`;
-const title = (color, name, sub, up = '') => `<h3 class="first">Властивості${up}</h3><div class="title"><i style="background:${color}"></i><div><h2>${esc(name)}</h2><p>${sub}</p></div></div>`;
+const title = (color, name, sub, up = '') => `<h3 class="first">Властивості${up}</h3><div class="title"><i style="background:${color}"></i><div><h2>${esc(name)}</h2><p>${sub}</p></div>${get() && !M.isSection(get()) ? pinBtn(get()) : ''}</div>`;
 const card = (t, l, a, y) => `<div class="card"><p>${t}</p><b>${nf(l.plants)}</b><div><span>Лунок</span><strong>${nf(l.holes)}</strong></div><div><span>Площа секції</span><strong>${m2(a)}</strong></div>${y ? `<div><span>Урожай${y.own ? '' : ', орієнтовно'}</span><strong>${range(y)}</strong></div>` : ''}</div>`;
 
 /** Форма «Засадити»: спільна для рамки й для газону. */
@@ -554,7 +561,7 @@ function groupHTML() {
   ${l.length ? `<h2>${l.length} ${plural(l.length, 'об’єкт', 'об’єкти', 'об’єктів')}</h2><p class="dim">${Object.entries(by).map(([n, c]) => `${esc(n)}${c > 1 ? ` × ${c}` : ''}`).join(', ')}</p>
   <p class="dim">Тягніть будь-який із них, і зрушать усі. ${touch ? 'Увімкніть рамку й торкніться об’єкта' : 'Клацніть з Shift'}, щоб додати або прибрати об’єкт.</p>
   ${garden ? `<div class="row">${num('gall', 'Діаметр крони', l.every(o => o.w === l[0].w) ? l[0].w : 0).replace('value="0"', 'value="" placeholder="різні"')}</div>` : ''}
-  <div class="acts">${btn('gdup', 'Здублювати', 'main')}${btn('gdel', 'Видалити', 'del')}</div>` : ''}
+  <div class="acts">${btn('gdup', 'Здублювати', 'main')}${btn('gpin', l.every(o => o.lock) ? 'Відкріпити' : 'Закріпити')}${btn('gdel', 'Видалити', 'del')}</div>` : ''}
   ${zone ? `${l.length ? '<h3>Засадити цю площу</h3>' : '<h2>Засадити площу</h2>'}<p class="dim">${nf(zone.w)} × ${nf(zone.h)} м, ${m2(zone.w * zone.h)}</p>${gardenHTML(zone)}` : ''}</div>`;
 }
 function shapeHTML() {
@@ -728,6 +735,9 @@ $('panel').addEventListener('change', e => {
 });
 $('panel').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
 $('panel').addEventListener('focusin', e => { if (LIM[e.target.dataset.k]) e.target.select(); });
+let namesWas = null; // повзунок: малюємо одразу, а в історію йде одна зміна
+document.addEventListener('input', e => { if (!('names' in (e.target.dataset || {}))) return; namesWas ??= JSON.stringify(P); (P.labels ||= { hide: false, alpha: 1 }).alpha = e.target.value / 100; e.target.closest('.seen').querySelector('b').textContent = `${e.target.value}%`; refresh(false); });
+document.addEventListener('change', e => { if (!('names' in (e.target.dataset || {})) || !namesWas) return; const b = namesWas; namesWas = null; commit(b); });
 for (const el of ['panel', 'layers', 'modes']) $(el).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) actions[b.dataset.a](b.dataset.id); });
 
 /* ---------- діалоги, файли ---------- */

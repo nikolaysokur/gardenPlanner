@@ -1,6 +1,6 @@
 // Малювання плану. Одна секція = один шлях на canvas, лише видимі ряди й лунки.
 import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
-import { isRound, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
+import { isRound, pinned, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
 import { shadows, sunDir } from './sun.js';
@@ -91,7 +91,8 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.restore();
   }
   const all = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
-  const tag = (t, x, y) => { const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = 1; text(t, x, y + 1, 13, '#3b4a40'); };
+  const seeT = p.labels?.hide ? 0 : p.labels?.alpha ?? 1; // підписи об'єктів: 0 сховано, 1 суцільні
+  const tag = (t, x, y) => { if (!seeT) return; const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94 * seeT; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = seeT; text(t, x, y + 1, 13, '#3b4a40'); ctx.globalAlpha = 1; };
   const named = (o, r, min = 30) => { const [x, y, w, h] = box(r); if (w > width(o.name, 13) + 16 && h > min) tag(o.name, x + w / 2, y + Math.min(18, h / 2)); else if (h > width(o.name, 13) + 16 && w > min - 8) { ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-Math.PI / 2); tag(o.name, 0, 0); ctx.restore(); } };
   const labels = [];
   for (const [type, layer] of [['cover', 'covers'], ['path', 'paths']]) if (on(layer)) for (const o of p.objects) if (o.type === type && !o.parentId && seen(all.get(o.id))) {
@@ -162,9 +163,9 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     for (const s of secs) {
       const [sx, sy, sw, sh] = box({ x: r.x + s.x, y: r.y + s.y, w: s.w, h: s.h }), t = secs.length === 1 ? o.name : label(s);
       const pill = (rows, cx, cy, rot) => {
-        ctx.save(); ctx.translate(cx, cy); if (rot) ctx.rotate(-Math.PI / 2);
+        if (!seeT) return; ctx.save(); ctx.translate(cx, cy); if (rot) ctx.rotate(-Math.PI / 2);
         const pw = Math.max(...rows.map(k => width(k, 13))) + 14, ph = rows.length * 17 + 6;
-        ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94; ctx.beginPath(); ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 5); ctx.fill(); ctx.globalAlpha = 1;
+        ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94 * seeT; ctx.beginPath(); ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 5); ctx.fill(); ctx.globalAlpha = seeT;
         rows.forEach((k, i) => text(k, 0, (i - (rows.length - 1) / 2) * 17 + 1, 13, '#3b4a40')); ctx.restore();
       };
       const put = (rows, rot) => pills.push(() => pill(rows, sx + sw / 2, sy + sh / 2, rot));
@@ -172,7 +173,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
       else if (sh > width(t, 13) + 18 && sw > 22) put([t], true);
       else if (sw > width(t, 13) + 18 && sh > 24) put([t]);
     }
-    if (!secs.length && w > width(o.name, 13) + 8 && h > 18) text(o.name, x + w / 2, y + h / 2, 13, '#fff');
+    if (!secs.length && w > width(o.name, 13) + 8 && h > 18) { ctx.globalAlpha = seeT; text(o.name, x + w / 2, y + h / 2, 13, '#fff'); ctx.globalAlpha = 1; }
   }
   if (sun) shade(ctx, p, sun, { W, H, dpr, v });
   const tagged = [];
@@ -260,13 +261,17 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
     if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }
   }
+  const held = pinned(p, sel);
+  if (held) { // замок біля вибраного закріпленого об'єкта
+    const r = absRect(p, sel), x = X(r.x + r.w), y = Y(r.y); pills.push(() => { ctx.fillStyle = C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = C.accent; ctx.fillRect(x - 5, y - 1, 10, 7); ctx.beginPath(); ctx.arc(x, y - 1, 3.5, Math.PI, 0); ctx.stroke(); });
+  }
   if (sel?.type === 'pipe') {
     ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); sel.points.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); ctx.stroke();
-    for (const k of knots(sel, v)) { ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4 : gap > 8 ? 9 : 6, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.fill(); ctx.lineWidth = 2.5; ctx.stroke(); }
+    if (!held) for (const k of knots(sel, v)) { ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4 : gap > 8 ? 9 : 6, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.fill(); ctx.lineWidth = 2.5; ctx.stroke(); }
   } else if (sel && sel.type !== 'part') {
     const r = absRect(p, sel), [x, y, w, h] = box(r);
     ctx.strokeStyle = C.ui; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h); ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
-    const hs = handles(r, v, gap).filter(k => k.kx !== 1 && k.ky !== 1 && !(plumb && (sel.type === 'bed' || sel.bedId))); // видно лише кути, тягнути можна й сторони
+    const hs = handles(r, v, gap).filter(k => k.kx !== 1 && k.ky !== 1 && !held && !(plumb && (sel.type === 'bed' || sel.bedId))); // видно лише кути, тягнути можна й сторони
     ctx.fillStyle = C.ui; ctx.lineWidth = 2.5;
     for (const k of hs) { const q = gap > 8 ? 7 : 4.5; ctx.beginPath(); ctx.rect(k.x - q, k.y - q, q * 2, q * 2); ctx.fill(); ctx.stroke(); }
     if (moving) text(`${nf(r.w)} м`, x + w / 2, y + h + gap + 18, 14, C.accent, { halo: C.plot, w: 700 });
