@@ -1,6 +1,6 @@
 import * as M from './model.js';
 import { round, lineLength, nearest, segments, dist, rectPoly } from './geometry.js';
-import { CROPS, SOURCES, cropById, TYPES, PRESETS, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, FRUIT, fruitByName, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
+import { CROPS, SOURCES, cropById, TYPES, PRESETS, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, MOWERS, PLANTS, FRUIT, fruitByName, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
 import { pipeLabel, defThread, emitOf, partName } from './plumbing.js';
 import { store, saveFile } from './storage.js';
 import { irrigation, autoRoute, dripOf } from './water.js';
@@ -156,8 +156,8 @@ const inside = (o, w) => {
   const r = M.absRect(P, o); return w.x >= r.x && w.x <= r.x + r.w && w.y >= r.y && w.y <= r.y + r.h; };
 function hit(w) {
   const rev = [...P.objects].reverse().filter(o => free(o) && inside(o, w));
-  for (const t of ['note', 'part', 'tap', 'sprinkler', 'tank', 'pipe', 'bush', 'tree', 'bed', 'building', 'path', 'greenhouse', 'cover']) { const o = rev.find(k => k.type === t); if (o) return o; }
-  return null;
+  for (const t of ['note', 'part', 'tap', 'sprinkler', 'tank', 'pipe']) { const o = rev.find(k => k.type === t); if (o) return o; }
+  return M.stackOf(P).reverse().find(o => rev.includes(o)) || null; // клацання вибирає те, що видно зверху
 }
 function hitHandle(q) {
   const o = get(); if (!o || !free(o) || o.type === 'part' || still(o) || M.pinned(P, o)) return null;
@@ -296,7 +296,7 @@ cv.addEventListener('pointerdown', e => {
   else if (e.button === 0 && !trace && !hand && !shaping) {
     if (o && !free(o)) o = null;
     if (o && M.isSection(o) && inside(o, w)) { const b = M.byId(P, o.bedId); if (o.w >= b.w && o.h >= b.h) o = b; mode2 = 'move'; }
-    else if (o && !M.isSection(o) && inside(o, w) && (o.type === 'bed' || hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode2 = 'move';
+    else if (o && !M.isSection(o) && inside(o, w) && (hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode2 = 'move';
     else if (!touch && (o = hit(w)) && o.type !== 'cover') mode2 = 'move'; // газон спершу вибирають, інакше не посунути план
   }
   if (mode2 === 'move' && (still(o) || M.pinned(P, o))) mode2 = 'pan';
@@ -453,7 +453,7 @@ const actions = {
     if (i < 0) edit(() => { const l = s.marks ||= [], used = new Set(l.map(m => m.color)); i = l.push({ name: n, color: MARKS.find(c => !used.has(c)) || MARKS[l.length % MARKS.length], at: [] }) - 1; });
     startMark(s, i);
   },
-  tour: () => startTour(),
+  order: how => restack(how), tour: () => startTour(),
   mark: i => startMark(plant(), +i),
   markdel: i => { edit(() => { const s = plant(); s.marks.splice(+i, 1); if (!s.marks.length) delete s.marks; }); clearModes(); refresh(); },
   pin: () => { const o = get(), was = !!o.lock; edit(() => { if (was) delete o.lock; else o.lock = true; }); toast(was ? `${o.name}: відкріплено` : `${o.name}: закріплено, мишею не зсунути`); },
@@ -484,6 +484,7 @@ document.addEventListener('keydown', e => {
   if (k === 'Escape' && !mark) return select(o && M.isSection(o) ? o.bedId : null);
   if (mark && (k === 'Enter' || k === 'Escape')) return endMark();
   if (stamp && k === 'Enter') return setStamp(null);
+  if ((k === 'BracketRight' || k === 'BracketLeft') && !ctrl && !drag && !mark && orderIds().length) { e.preventDefault(); return restack(k === 'BracketRight' ? e.shiftKey ? 'top' : 'up' : e.shiftKey ? 'bottom' : 'down'); }
   if (multi.length && !drag && e.target === cv) {
     if (ctrl && k === 'KeyD') { e.preventDefault(); return actions.gdup(); }
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return actions.gdel(); }
@@ -514,6 +515,15 @@ const m2 = v => `${nf(v, 1)} м²`;
 const range = y => y ? `${nf(y.lo, y.hi < 10 ? 1 : 0)}${y.hi - y.lo > .05 ? `–${nf(y.hi, y.hi < 10 ? 1 : 0)}` : ''} ${y.unit}` : '';
 const tallTypes = ['building', 'greenhouse', 'tree', 'bush', 'tank'];
 const MARKS = ['#2f6fde', '#8e44ad', '#0f8f86', '#d81b77', '#2c3e50', '#b8860b', '#e0561b', '#5b7f00', '#0089b3', '#7a4b3a'];
+const ORDER = [['top', 'На самий верх', '<path d="M5 4h14M12 20V9M7 13l5-5 5 5"/>', 'Shift + ]'], ['up', 'Вище', '<path d="M12 19V6M6 11l6-6 6 6"/>', ']'], ['down', 'Нижче', '<path d="M12 5v13M6 13l6 6 6-6"/>', '['], ['bottom', 'На самий низ', '<path d="M5 20h14M12 4v11M7 11l5 5 5-5"/>', 'Shift + [']];
+const orderIds = () => multi.length ? multi.filter(i => M.stacks(M.byId(P, i))) : sel && M.stacks(get()) ? [sel] : [];
+const orderBtns = () => ORDER.map(([k, t, d, key]) => `<button data-a="order" data-id="${k}" aria-label="${t}" title="${t} (${key})" ${orderIds().length ? '' : 'disabled'}>${svg(d)}</button>`).join('');
+const orderRow = () => orderIds().length ? `<div class="orderp"><span>Порядок</span>${orderBtns()}</div>` : '';
+function restack(how) {
+  const ids = orderIds(); if (!ids.length) return; const b = JSON.stringify(P);
+  if (M.restack(P, ids, how)) return commit(b);
+  toast({ top: 'Уже на самому верху', bottom: 'Уже на самому низу', up: 'Вище немає нічого, з чим є перетин', down: 'Нижче немає нічого, з чим є перетин' }[how]);
+}
 function startMark(s, i) {
   setHand(false); trace = null; shaping = false; clearModes(); mark = { id: s.id, i }; if (P.layers.beds) edit(() => { delete P.layers.beds; });
   if (W < 700 && !document.querySelector('main').classList.contains('shut')) $('grip').click();
@@ -559,12 +569,17 @@ function waterHTML() {
   <p class="dim">Подачу легко виміряти: 10-літрове відро за 1 хвилину це 600 л/год.</p>
   ${t.drips.length ? '<h3>По грядках</h3>' + table(['Грядка', 'Стрічка', 'л/год'], t.drips.map(n => [esc(`${n.o.name}${M.sectionsOf(P, n.o.id).length > 1 ? `, ${M.label(n.s)}` : ''}`), `${nf(n.d.tape, 1)} м`, nf(n.d.flow, 0)])) : ''}</div>`;
 }
+/** «1 год 25 хв»; до пів години з точністю до хвилини, довше до 5 хвилин. */
+const hm = m => { const t = m < 30 ? Math.max(1, Math.round(m)) : Math.round(m / 5) * 5; return t < 60 ? `${t} хв` : `${Math.floor(t / 60)} год${t % 60 ? ` ${t % 60} хв` : ''}`; };
 function mowHTML() {
-  const s = M.surfaces(P), part = (t, l, sum) => l.length ? `<h3>${t}: ${m2(sum)}</h3><div class="list">${l.map(r => r.id ? item(r.id, MATERIALS[r.material].color, r.name, m2(r.area), 1) : `<button disabled style="opacity:1"><i class="sq" style="background:${MATERIALS[r.material].color}"></i><span>${r.name}</span><small>${m2(r.area)}</small></button>`).join('')}</div>` : '';
+  const s = M.surfaces(P), T = M.mowTime(P, s.total), W2 = P.mowing, K = MOWERS[W2.model], long = a => a > 1e-6 ? ` · ${hm(M.mowTime({ ...P, mowing: { ...W2, bag: 0 } }, a).total)}` : '', part = (t, l, sum) => l.length ? `<h3>${t}: ${m2(sum)}</h3><div class="list">${l.map(r => r.id ? item(r.id, MATERIALS[r.material].color, r.name, m2(r.area) + long(r.area), 1) : `<button disabled style="opacity:1"><i class="sq" style="background:${MATERIALS[r.material].color}"></i><span>${r.name}</span><small>${m2(r.area)}${long(r.area)}</small></button>`).join('')}</div>` : '';
   const by = {}; s.rows.forEach(r => { if (!MATERIALS[r.material].mow && r.type !== 'base') by[r.material] = (by[r.material] || 0) + r.area; });
   return `<div data-view="mow">${tabs()}<h2>Покос</h2><div class="big"><div><b>${nf(s.lawn, 1)}</b>м² газону</div><div><b>${nf(s.path, 1)}</b>м² доріжок</div></div>
-  <p class="dim">Разом ${m2(s.total)}. З косаркою завширшки ${nf(P.mower * 100)} см це щонайменше ${nf(s.distance / 1000)} км ходу, без перекриття смуг.</p>
-  <div class="row">${num('mower', 'Ширина косарки', P.mower * 100, 'см')}${pickr('base', 'Основа ділянки', MATERIALS, P.plot.base)}</div>
+  ${s.total > 1e-6 ? `<div class="card mow"><p>Один покіс, орієнтовно</p><b>${hm(T.total)}</b><div><span>Площа покосу</span><strong>${m2(s.total)}</strong></div><div><span>Ходьба, ${nf(T.distance / 1000, 1)} км</span><strong>${hm(T.walk)}</strong></div>${T.bags ? `<div><span>Травозбірник × ${nf(T.bags)}</span><strong>${hm(T.bagTime)}</strong></div>` : ''}</div>` : '<p class="dim">Косити поки нічого: додайте газон або виберіть основу ділянки «Газон» чи «Трава».</p>'}
+  ${K.area && s.total > K.area ? `<div class="list warn"><button disabled style="opacity:1"><span>Для ${K.name} вказано рекомендовану площу до ${nf(K.area)} м², а тут ${nf(s.total, 0)} м². Краще косити частинами, з перервами для двигуна.</span></button></div>` : ''}
+  <div class="f full" style="margin-top:12px">${pickr('mowmodel', 'Косарка', MOWERS, W2.model)}</div>
+  <div class="row">${num('mower', 'Ширина захвату', P.mower * 100, 'см')}${num('mspeed', 'Швидкість ходи', W2.speed, 'км/год')}${num('mbag', 'Травозбірника вистачає на', W2.bag, 'м²')}${num('mempty', 'Спорожнити', W2.empty, 'хв')}${pickr('base', 'Основа ділянки', MATERIALS, P.plot.base)}</div>
+  <p class="dim">Швидкість і площа на один травозбірник умовні: засічіть свій покіс і поправте. 0 м² означає косити без травозбірника. Враховано перекриття смуг і розвороти, але не кабель, об’їзд дерев і високу траву.</p>
   ${part('Газон і трава', s.mow.filter(r => r.type !== 'path'), s.lawn)}${part('Доріжки, які косять', s.mow.filter(r => r.type === 'path'), s.path)}
   ${Object.keys(by).length ? '<h3>Інші покриття</h3>' + table(['Матеріал', 'Площа'], Object.entries(by).map(([k, a]) => [MATERIALS[k].name, m2(a)])) : ''}
   <p class="dim" style="margin-top:14px">Грядки, споруди, теплиці й баки відняті. Дерева й кущі не відняті: під ними теж косять. Доріжку враховано як покос, якщо її матеріал «Газон» або «Трава».</p></div>`;
@@ -601,7 +616,7 @@ function thingHTML(o) {
   <div class="acts">${o.type === 'tree' || o.type === 'bush' ? btn('more1', 'Садити ще такі', 'main') : ''}${M.isRound(o) || o.type === 'pipe' || o.type === 'note' ? '' : btn('rotate', 'Повернути на 90°')}${btn('dup', 'Копія')}${btn('del', 'Видалити', 'del')}</div></div>`;
 }
 const rects = o => `<div class="row">${num('x', 'X', o.x)}${num('y', 'Y', o.y)}${num('w', 'Ширина', o.w)}${num('h', 'Довжина', o.h)}</div>`;
-const title = (color, name, sub, up = '') => `<h3 class="first">Властивості${up}</h3><div class="title"><i style="background:${color}"></i><div><h2>${esc(name)}</h2><p>${sub}</p></div>${get() && !M.isSection(get()) ? pinBtn(get()) : ''}</div>`;
+const title = (color, name, sub, up = '') => `<h3 class="first">Властивості${up}</h3><div class="title"><i style="background:${color}"></i><div><h2>${esc(name)}</h2><p>${sub}</p></div>${get() && !M.isSection(get()) ? pinBtn(get()) : ''}</div>${orderRow()}`;
 const card = (t, l, a, y) => `<div class="card"><p>${t}</p><b>${nf(l.plants)}</b><div><span>Лунок</span><strong>${nf(l.holes)}</strong></div><div><span>Площа секції</span><strong>${m2(a)}</strong></div>${y ? `<div><span>Урожай${y.own ? '' : ', орієнтовно'}</span><strong>${range(y)}</strong></div>` : ''}</div>`;
 
 /** Форма «Засадити»: спільна для рамки й для газону. */
@@ -620,7 +635,7 @@ function groupHTML() {
   ${l.length ? `<h2>${l.length} ${plural(l.length, 'об’єкт', 'об’єкти', 'об’єктів')}</h2><p class="dim">${Object.entries(by).map(([n, c]) => `${esc(n)}${c > 1 ? ` × ${c}` : ''}`).join(', ')}</p>
   <p class="dim">Тягніть будь-який із них, і зрушать усі. ${touch ? 'Увімкніть рамку й торкніться об’єкта' : 'Клацніть з Shift'}, щоб додати або прибрати об’єкт.</p>
   ${garden ? `<div class="row">${num('gall', 'Діаметр крони', l.every(o => o.w === l[0].w) ? l[0].w : 0).replace('value="0"', 'value="" placeholder="різні"')}</div>` : ''}
-  <div class="acts">${btn('gdup', 'Здублювати', 'main')}${btn('gpin', l.every(o => o.lock) ? 'Відкріпити' : 'Закріпити')}${btn('gdel', 'Видалити', 'del')}</div>` : ''}
+  ${orderRow()}<div class="acts">${btn('gdup', 'Здублювати', 'main')}${btn('gpin', l.every(o => o.lock) ? 'Відкріпити' : 'Закріпити')}${btn('gdel', 'Видалити', 'del')}</div>` : ''}
   ${zone ? `${l.length ? '<h3>Засадити цю площу</h3>' : '<h2>Засадити площу</h2>'}<p class="dim">${nf(zone.w)} × ${nf(zone.h)} м, ${m2(zone.w * zone.h)}</p>${gardenHTML(zone)}` : ''}</div>`;
 }
 function shapeHTML() {
@@ -722,7 +737,7 @@ function renderPanel() {
   if (panelFrame) return;
   panelFrame = requestAnimationFrame(() => {
     panelFrame = 0; if (!P) return;
-    fill($('panel'), panelHTML()); fill($('layers'), layersHTML());
+    fill($('order'), orderBtns()); fill($('panel'), panelHTML()); fill($('layers'), layersHTML());
     fill($('modes'), [['plan', 'План'], ['water', 'Водопровід']].map(([k, t]) => `<button data-a="mode" data-id="${k}" aria-pressed="${mode === k}">${t}</button>`).join('')); $('ltitle').textContent = mode === 'water' ? 'Водопровід' : "Об'єкти";
     if (mode === 'water') {
       const b = (key, on, ic, t, c = '') => `<button data-add="${key}" aria-pressed="${on}">${c ? `<i class="pipe" style="background:${c}"></i>` : svg(ic)}${t}</button>`;
@@ -730,7 +745,7 @@ function renderPanel() {
     } else fill($('palette'), Object.entries(TYPES).filter(([k, t]) => !t.hidden && !['pipe', 'tap', 'sprinkler'].includes(k)).flatMap(e => [e, ...Object.entries(PRESETS).filter(([, t]) => t.after === e[0])]).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler || !!t.stamp && (stamp?.name === t.name || !!t.pick && !!FRUIT.find(q => q.name === stamp?.name)?.flower)}" style="--c:${LAYER_COLOR[t.layer || TYPES[t.type].layer]}">${svg(ICON[k] || (t.pick || t.crop ? FLOWER : ICON[t.type]))}${t.name}</button>`).join(''));
   });
 }
-const LIM = { w: [.1, 1000], h: [.1, 1000], x: [-1000, 1000], y: [-1000, 1000], pw: [1, 1000], ph: [1, 1000], north: [0, 360], rowSpacing: [.02, 10], holeSpacing: [.02, 10],  m0: [0, 10], m1: [0, 10], m2: [0, 10], m3: [0, 10], mall: [0, 10], cx: [-1000, 1000], cy: [-1000, 1000], diam: [.1, 1000], volume: [0, 1e6], sflow: [0, 1e5], supply: [1, 1e6], minutes: [1, 1440], reserve: [0, 100], mower: [10, 500], dstep: [5, 1000], dflow: [0, 1000], devery: [1, 20], plantsPerHole: [1, 100], direction: [0, 180], offsetRow: [-10, 10], offsetHole: [-10, 10] };
+const LIM = { w: [.1, 1000], h: [.1, 1000], x: [-1000, 1000], y: [-1000, 1000], pw: [1, 1000], ph: [1, 1000], north: [0, 360], rowSpacing: [.02, 10], holeSpacing: [.02, 10],  m0: [0, 10], m1: [0, 10], m2: [0, 10], m3: [0, 10], mall: [0, 10], cx: [-1000, 1000], cy: [-1000, 1000], diam: [.1, 1000], volume: [0, 1e6], sflow: [0, 1e5], supply: [1, 1e6], minutes: [1, 1440], reserve: [0, 100], mower: [10, 500], mspeed: [.5, 15], mbag: [0, 1e5], mempty: [0, 60], dstep: [5, 1000], dflow: [0, 1000], devery: [1, 20], plantsPerHole: [1, 100], direction: [0, 180], offsetRow: [-10, 10], offsetHole: [-10, 10] };
 const PLANT = new Set(['cropId', 'customName', 'variety', 'rowSpacing', 'holeSpacing', 'plantsPerHole', 'dir', 'centered', 'direction', 'offsetRow', 'offsetHole', 'color']);
 const INT = new Set(['plantsPerHole', 'devery']);
 const parseNum = v => { const s = v.trim().replace(/\s/g, '').replace(',', '.').replace('−', '-'); return /^-?\d*\.?\d+$|^-?\d+\.$/.test(s) ? +s : NaN; };
@@ -780,7 +795,8 @@ $('panel').addEventListener('change', e => {
       else if (/^m\d$/.test(k)) o.margins[+k[1]] = round(v, 4); else if (k === 'mall') o.margins = M.same(round(v, 4));
       else if (k === 'diam' || k === 'cx' || k === 'cy') { M.setCircle(P, o, { [k === 'diam' ? 'd' : k]: v }); M.reparent(P, o); }
       else if (k === 'volume') o.volume = v; else if (k === 'sflow') o.flow = v;
-      else if (['supply', 'minutes', 'reserve'].includes(k)) P.water[k] = v; else if (k === 'mower') P.mower = v / 100;
+      else if (['supply', 'minutes', 'reserve'].includes(k)) P.water[k] = v; else if (k === 'mower') { P.mower = v / 100; if (MOWERS[P.mowing.model].width !== P.mower) P.mowing.model = 'own'; }
+      else if (k === 'mspeed') P.mowing.speed = v; else if (k === 'mbag') P.mowing.bag = v; else if (k === 'mempty') P.mowing.empty = v;
       else if (k === 'dstep') o.drip.step = round(v / 100, 4); else if (k === 'dflow') o.drip.flow = v; else if (k === 'devery') o.drip.every = v;
       else if (k === 'plantsPerHole') o[k] = v; else if (k === 'direction') o[k] = v % 180; else o[k] = round(v, 4);
     });
@@ -793,6 +809,7 @@ $('panel').addEventListener('change', e => {
     else if (k === 'drip') o.drip = e.target.checked ? { ...M.DRIP } : null; else if (k === 'dside') o.drip.side = v;
     else if (k === 'pkind') { const K = PIPE_KINDS[v], was = PIPE_KINDS[o.kind].name.replace(/ \(.*/, ''); o.kind = v; if (!K.sizes.includes(o.d)) o.d = K.d; delete o.step; delete o.flow; Object.assign(o, K.emit); if (o.name.startsWith(was) || /^Труба \d+$/.test(o.name)) o.name = `${v === 'pe' ? 'Труба' : K.name.replace(/ \(.*/, '')}${/ \d+$/.exec(o.name)?.[0] || ''}`; }
     else if (k === 'partkind') { if (Object.values(PARTS).some(q => q.name === o.name)) o.name = PARTS[v].name; o.kind = v; }
+    else if (k === 'mowmodel') { P.mowing.model = v; if (MOWERS[v].width) P.mower = MOWERS[v].width; }
     else if (k === 'base') P.plot.base = v; else if (k === 'headerD') P.water.headerD = +v; else if (k === 'd') o.d = +v;
     else if (k === 'shape') { const r = M.absRect(P, o); o.shape = v; M.setRect(P, o, { x: r.x, y: r.y, w: 1, h: v === 'cube' ? 1.2 : 1 }); }
     else if (k === 'material' || k === 'kind') { const set = k === 'kind' ? BUILDINGS : MATERIALS, was = o.name.replace(/ \d+$/, ''); if ([...Object.values(set).map(m => m.name), 'Споруда'].includes(was)) o.name = set[v].name; o[k] = v; }
@@ -806,7 +823,7 @@ $('panel').addEventListener('focusin', e => { if (LIM[e.target.dataset.k]) e.tar
 let namesWas = null; // повзунок: малюємо одразу, а в історію йде одна зміна
 document.addEventListener('input', e => { if (!('names' in (e.target.dataset || {}))) return; namesWas ??= JSON.stringify(P); (P.labels ||= { hide: false, alpha: 1 }).alpha = e.target.value / 100; e.target.closest('.seen').querySelector('b').textContent = `${e.target.value}%`; refresh(false); });
 document.addEventListener('change', e => { if (!('names' in (e.target.dataset || {})) || !namesWas) return; const b = namesWas; namesWas = null; commit(b); });
-for (const el of ['panel', 'layers', 'modes']) $(el).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) actions[b.dataset.a](b.dataset.id); });
+for (const el of ['panel', 'layers', 'modes', 'order']) $(el).addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) actions[b.dataset.a](b.dataset.id); });
 
 /* ---------- діалоги, файли ---------- */
 const head = t => `<h2 id="dlgt" tabindex="-1" autofocus>${t}</h2>`;

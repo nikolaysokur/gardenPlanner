@@ -1,10 +1,10 @@
 // Малювання плану. Одна секція = один шлях на canvas, лише видимі ряди й лунки.
 import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
-import { isRound, pinned, plotPoly, absRect, layoutOf, sectionsOf, marksOf, label } from './model.js';
+import { isRound, pinned, plotPoly, absRect, layoutOf, sectionsOf, marksOf, label, stackOf, levelOf } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
 import { shadows, sunDir } from './sun.js';
-import { MATERIALS, BUILDINGS, fruitByName, PARTS, PIPE_KINDS } from './catalog.js';
+import { MATERIALS, BUILDINGS, TYPES, fruitByName, PARTS, PIPE_KINDS } from './catalog.js';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
 export const nf = (v, d = 2) => v.toLocaleString('uk-UA', { maximumFractionDigits: d });
@@ -94,12 +94,17 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const seeT = marking || p.labels?.hide ? 0 : p.labels?.alpha ?? 1; // підписи об'єктів: 0 сховано, 1 суцільні
   const tag = (t, x, y) => { if (!seeT) return; const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94 * seeT; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = seeT; text(t, x, y + 1, 13, '#3b4a40'); ctx.globalAlpha = 1; };
   const named = (o, r, min = 30) => { const [x, y, w, h] = box(r); if (w > width(o.name, 13) + 16 && h > min) tag(o.name, x + w / 2, y + Math.min(18, h / 2)); else if (h > width(o.name, 13) + 16 && w > min - 8) { ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-Math.PI / 2); tag(o.name, 0, 0); ctx.restore(); } };
-  const labels = [];
-  for (const [type, layer] of [['cover', 'covers'], ['path', 'paths']]) if (on(layer)) for (const o of p.objects) if (o.type === type && !o.parentId && seen(all.get(o.id))) {
-    const r = all.get(o.id); if (pic) ctx.globalAlpha = .5; ground(r, o.material); ctx.globalAlpha = 1;
-    ctx.strokeStyle = MATERIALS[o.material].hatch || (MATERIALS[o.material].mow ? '#7ea667' : '#b3a488'); ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(...box(r), 3); ctx.stroke(); if (type === 'cover' && !p.objects.some(k => ['bed', 'building', 'greenhouse'].includes(k.type) && overlapArea(all.get(k.id), r))) labels.push(() => named(o, r, 24));
-  }
+  const R = all, labels = [], pills = [], tagged = [], view = halfPlanes(rectPoly(v.x, v.y, W / v.s, H / v.s), -0.5);
+  const order = stackOf(p), mixed = order.some(o => o.z !== undefined);
+  /** Підпис не показується, якщо його місце закрив об'єкт, піднятий вище. */
+  const covered = (o, x, y) => mixed && order.slice(order.indexOf(o) + 1).some(k => ['cover', 'path', 'building', 'bed'].includes(k.type) && !p.layers[TYPES[k.type].layer]?.hide && (r => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h)(R.get(k.id)));
+  const drawSurface = o => {
+    const type = o.type, r = all.get(o.id); if (pic) ctx.globalAlpha = .5; ground(r, o.material); ctx.globalAlpha = 1;
+    if (o.parentId) return; ctx.strokeStyle = MATERIALS[o.material].hatch || (MATERIALS[o.material].mow ? '#7ea667' : '#b3a488'); ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(...box(r), 3); ctx.stroke(); if (type === 'cover' && !p.objects.some(k => ['bed', 'building', 'greenhouse'].includes(k.type) && overlapArea(all.get(k.id), r))) labels.push(() => covered(o, r.x + r.w / 2, r.y + r.h / 2) || named(o, r, 24));
+  };
+  const pass = (lo, hi) => { for (const o of order) { const z = levelOf(o); if (z >= lo && z < hi && on(TYPES[o.type].layer) && seen(R.get(o.id))) ({ cover: drawSurface, path: drawSurface, greenhouse: drawHouse, building: drawBuilding, bed: drawBed, tree: drawPlant, bush: drawPlant })[o.type](o); } };
 
+  pass(-Infinity, 30);
   // сітка: найдрібніший крок, що дає не менше 9 px
   const step = [0.1, 0.5, 1, 5, 10, 50, 100].find(s => s * v.s >= 9) || 100;
   const major = { 0.1: 10, 0.5: 2, 1: 5, 5: 2, 10: 5, 50: 2, 100: 5 }[step];
@@ -125,8 +130,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   if (X(0) > 26 || X(0) < 0) { ctx.save(); ctx.translate(X(0) - 12, Y(plot.h / 2)); ctx.rotate(-Math.PI / 2); text(`${nf(plot.h)} м`, 0, 0, 14, '#4b5b51', halo); ctx.restore(); }
   }
 
-  const R = all;
-  if (on('builds')) for (const o of p.objects) if (o.type === 'greenhouse' && seen(R.get(o.id))) {
+  function drawHouse(o) {
     const r = R.get(o.id), [x, y, w, h] = box(r);
     ctx.fillStyle = C.glass; ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = C.glass2; ctx.globalAlpha = .45; ctx.lineWidth = 1; ctx.beginPath();
@@ -136,8 +140,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
     if (!p.objects.some(k => k.parentId === o.id)) named(o, r, 24);
   }
-  if (on('paths')) for (const o of p.objects) if (o.type === 'path' && o.parentId && seen(R.get(o.id))) { ground(R.get(o.id), o.material); }
-  if (on('builds')) for (const o of p.objects) if (o.type === 'building' && seen(R.get(o.id))) {
+  function drawBuilding(o) {
     const r = R.get(o.id), [x, y, w, h] = box(r);
     ctx.fillStyle = BUILDINGS[o.kind].color; ctx.fillRect(x, y, w, h);
     ctx.fillStyle = '#0000001f'; ctx.beginPath(); // двосхилий дах: нижній схил темніший
@@ -145,9 +148,8 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.fill(); ctx.strokeStyle = '#0009'; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
     if (w > width(o.name, 13) + 16 && h > 26) tag(o.name, x + w / 2, y + h / 2); else named(o, r, 24);
   }
-  const view = halfPlanes(rectPoly(v.x, v.y, W / v.s, H / v.s), -0.5);
-  const wat = on('water') && p.objects.some(o => ['pipe', 'tank', 'tap', 'sprinkler'].includes(o.type)) || on('water') && p.sections.some(s => s.drip) ? irrigation(p) : null, pills = [];
-  if (on('beds')) for (const o of p.objects) if (o.type === 'bed' && seen(R.get(o.id))) {
+  const wat = on('water') && p.objects.some(o => ['pipe', 'tank', 'tap', 'sprinkler'].includes(o.type)) || on('water') && p.sections.some(s => s.drip) ? irrigation(p) : null;
+  function drawBed(o) {
     const r = R.get(o.id), [x, y, w, h] = box(r);
     ctx.fillStyle = C.soil; ctx.beginPath(); ctx.roundRect(x, y, w, h, 3); ctx.fill();
     const secs = sectionsOf(p, o.id);
@@ -168,16 +170,14 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
         ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94 * seeT; ctx.beginPath(); ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 5); ctx.fill(); ctx.globalAlpha = seeT;
         rows.forEach((k, i) => text(k, 0, (i - (rows.length - 1) / 2) * 17 + 1, 13, '#3b4a40')); ctx.restore();
       };
-      const put = (rows, rot) => pills.push(() => pill(rows, sx + sw / 2, sy + sh / 2, rot));
+      const put = (rows, rot) => covered(o, r.x + s.x + s.w / 2, r.y + s.y + s.h / 2) || pills.push(() => pill(rows, sx + sw / 2, sy + sh / 2, rot));
       if (sw > width(t, 13) + 18 && sh > 24 && sw >= sh) put([t]);
       else if (sh > width(t, 13) + 18 && sw > 22) put([t], true);
       else if (sw > width(t, 13) + 18 && sh > 24) put([t]);
     }
     if (!secs.length && w > width(o.name, 13) + 8 && h > 18) { ctx.globalAlpha = seeT; text(o.name, x + w / 2, y + h / 2, 13, '#fff'); ctx.globalAlpha = 1; }
   }
-  if (sun) shade(ctx, p, sun, { W, H, dpr, v });
-  const tagged = [];
-  if (on('garden')) for (const o of p.objects) if ((o.type === 'tree' || o.type === 'bush') && seen(R.get(o.id))) {
+  function drawPlant(o) {
     const r = R.get(o.id), q = r.w / 2 * v.s, x = X(r.x) + q, y = Y(r.y) + q;
     const c = q * .67; // зовнішнє кільце: діаметр крони; усередині листя зі спіральними прожилками
     ctx.fillStyle = '#ffffff30'; ctx.strokeStyle = '#4a7d57'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, q, 0, 7); ctx.fill(); ctx.stroke();
@@ -187,11 +187,12 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.stroke(); ctx.fillStyle = '#6b5a3c'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, q * .06), 0, 7); ctx.fill();
     const berry = o.type === 'bush' && q > 5 && fruitByName(o.name)?.color;
     if (berry) { ctx.fillStyle = berry; ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.257 + .5, bx = x + Math.cos(a) * c * .62, by = y + Math.sin(a) * c * .62, br = Math.min(4, Math.max(1.4, q * .13)); ctx.moveTo(bx + br, by); ctx.arc(bx, by, br, 0, 7); } ctx.fill(); }
-    if (v.s > 11) { // у густій посадці підписи не накладаються
+    if (v.s > 11 && !covered(o, r.x + r.w / 2, r.y + r.h / 2)) { // у густій посадці підписи не накладаються
       const w = width(o.name, 13) / 2 + 8, t = [x - w, x + w, y + q, y + q + 21];
       if (!tagged.some(k => t[0] < k[1] && k[0] < t[1] && t[2] < k[3] && k[2] < t[3])) { tagged.push(t); pills.push(() => tag(o.name, x, y + q + 10)); }
     }
   }
+  pass(30, 60); if (sun) shade(ctx, p, sun, { W, H, dpr, v }); pass(60, Infinity);
   if (plumb) { ctx.fillStyle = '#f7f8f5'; ctx.globalAlpha = .62; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; } // розділ водопроводу: решта плану бліда
   if (wat) {
     const poly = pts => { ctx.beginPath(); pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); };

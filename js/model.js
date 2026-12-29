@@ -3,7 +3,7 @@
 // Сезон є окремою сутністю: грядки спільні, секції належать сезону.
 import { rectPoly, clip, halfPlanes, round, overlapArea, contains, visibleAreas, area, commonArea, inPoly, simple, segments, dist } from './geometry.js';
 import { layoutHoles, MIN_SPACING } from './planting.js';
-import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
+import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, MOWERS, PIPES, TANKS, PIPE_KINDS, PARTS, ENDS, THREADS, VARIANTS, TANK_OUT } from './catalog.js';
 
 export const SCHEMA = 2;
 export const MIN_SIZE = 0.1, MAX_SIZE = 1000;
@@ -16,7 +16,7 @@ export const same = m => [m, m, m, m];
 export function createProject({ name = 'Мій город', w = 20, h = 30, year = new Date().getFullYear() } = {}) {
   const s = { id: uid(), year, name: String(year) };
   return { app: 'garden-planner', schemaVersion: SCHEMA, id: uid(), name, plot: { w, h, base: 'soil', north: 0 },
-    layers: {}, water: { ...WATER }, mower: 0.4,
+    layers: {}, water: { ...WATER }, mower: 0.4, mowing: { ...MOWING },
     varieties: [], objects: [], sections: [], seasons: [s], activeSeasonId: s.id };
 }
 /** Контур ділянки: власні кути або прямокутник w × h. */
@@ -56,6 +56,23 @@ export function outside(p, o) {
 }
 /** Закріплене: сам об'єкт, вміст закріпленої грядки або теплиця, у якій закріплено хоч одну грядку. */
 export const pinned = (p, o) => !!o && (isSection(o) ? pinned(p, byId(p, o.bedId)) : !!o.lock || children(p, o.id).some(c => c.lock));
+/** Порядок знизу догори. Без ручних змін вирішує вид, а серед однакових порядок додавання. o.z ставить об'єкт на рівень іншого виду. Вода й виноски завжди зверху. */
+const RANK = { cover: 10, path: 20, greenhouse: 30, building: 40, bed: 50, tree: 60, bush: 60 };
+export const stacks = o => !!o && o.type in RANK;
+const rankOf = o => o.type === 'path' && o.parentId ? 35 : RANK[o.type];
+export const levelOf = o => o.z ?? rankOf(o);
+export const stackOf = p => p.objects.filter(stacks).map((o, i) => [levelOf(o), i, o]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(k => k[2]);
+/** how: top | up | down | bottom. «Вище» й «нижче» переступають через найближчий об'єкт, з яким є перетин. Повертає false, якщо рухати нікуди. */
+export function restack(p, ids, how) {
+  const all = stackOf(p), set = new Set(ids); for (const o of p.objects) if (o.parentId && set.has(o.parentId)) set.add(o.id); // теплиця рухається разом із грядками
+  const block = all.filter(o => set.has(o.id)); if (!block.length) return false;
+  const up = how === 'top' || how === 'up', rest = all.filter(o => !set.has(o.id)), edge = up ? all.indexOf(block[0]) : all.indexOf(block.at(-1));
+  const cand = rest.filter(o => up ? all.indexOf(o) > edge : all.indexOf(o) < edge), rects = block.map(o => absRect(p, o)), near = cand.filter(o => rects.some(r => overlapArea(r, absRect(p, o)) > 1e-6));
+  const goal = how === 'top' ? cand.at(-1) : how === 'bottom' ? cand[0] : how === 'up' ? near[0] : near.at(-1); if (!goal) return false;
+  const z = levelOf(goal), out = p.objects.filter(o => !block.includes(o)); out.splice(out.indexOf(goal) + (up ? 1 : 0), 0, ...block); p.objects = out;
+  for (const o of block) if (z === rankOf(o)) delete o.z; else o.z = z;
+  return true;
+}
 export const isRound = o => !!TYPES[o.type]?.round && o.shape !== 'cube';
 export const byId = (p, id) => p.objects.find(o => o.id === id) || p.sections.find(s => s.id === id) || null;
 export const isSection = o => !!o && 'bedId' in o;
@@ -293,10 +310,8 @@ export const label = s => cropName(s) + (s.variety ? `, ${s.variety}` : '');
  */
 export function surfaces(p) {
   const pick = t => p.objects.filter(o => o.type === t);
-  const covers = pick('cover'), paths = pick('path'), solid = [...pick('greenhouse'), ...pick('building'), ...pick('bed'), ...pick('tank').filter(o => !isRound(o))], inHouse = pick('path').filter(o => o.parentId);
-  const open = paths.filter(o => !o.parentId), bounds = { x: 0, y: 0, w: p.plot.w, h: p.plot.h };
-  // доріжка всередині теплиці лежить поверх теплиці, але під грядками
-  const order = [null, ...covers, ...open, ...pick('greenhouse'), ...inHouse, ...solid.filter(o => o.type !== 'greenhouse')];
+  const bounds = { x: 0, y: 0, w: p.plot.w, h: p.plot.h };
+  const order = [null, ...stackOf(p).filter(o => o.type !== 'tree' && o.type !== 'bush'), ...pick('tank').filter(o => !isRound(o))];
   const rects = order.map(o => o ? absRect(p, o) : bounds), a = visibleAreas(rects, bounds, p.plot.outline);
   for (const t of pick('tank').filter(isRound)) {
     const r = absRect(p, t), x = r.x + r.w / 2, y = r.y + r.h / 2;
@@ -308,6 +323,14 @@ export function surfaces(p) {
   const mow = rows.filter(r => MATERIALS[r.material].mow && r.area > 1e-6), sum = l => l.reduce((s, r) => s + r.area, 0);
   const lawn = sum(mow.filter(r => r.type !== 'path')), path = sum(mow.filter(r => r.type === 'path'));
   return { rows, mow, wild: sum(rows.filter(r => r.material === 'wild')), lawn, path, total: lawn + path, distance: (lawn + path) / p.mower };
+}
+
+/** Умови покосу: швидкість ходи, км/год; скільки м² вистачає на травозбірник (0: без нього); хвилин на спорожнення. Вибрано умовно. */
+export const MOWING = { model: 'lme180', speed: 3, bag: 50, empty: 2 };
+/** Час на покіс, хв: смуги з перекриттям 10 % і ще 10 % на розвороти, як у розрахунку Cornell, плюс спорожнення травозбірника. */
+export function mowTime(p, area) {
+  const { speed, bag, empty } = p.mowing, walk = area / (p.mower * .9) / (speed * 1000 / 60) * 1.1, bags = bag && area > 0 ? Math.ceil(area / bag - 1e-9) : 0;
+  return { walk, bags, bagTime: bags * empty, total: walk + bags * empty, distance: area / (p.mower * .9) };
 }
 
 export function stats(p, bedFilter = () => true) {
@@ -381,7 +404,7 @@ export function parseProject(input) {
   }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');
-  const tall = (o, n) => { if (o.lock === true) n.lock = true; if (typeof o.note === 'string' && o.note) n.note = o.note.slice(0, 5000); if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
+  const tall = (o, n) => { if (o.lock === true) n.lock = true; if (Number.isFinite(o.z)) n.z = o.z; if (typeof o.note === 'string' && o.note) n.note = o.note.slice(0, 5000); if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
   const objects = arr(d.objects, "немає об'єктів").map(o => {
     if (!Object.hasOwn(TYPES, o?.type)) bad("невідомий тип об'єкта");
     const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
@@ -427,7 +450,8 @@ export function parseProject(input) {
   const layers = Object.fromEntries(Object.keys(LAYERS).filter(k => L[k]).map(k => [k, { hide: !!L[k].hide, lock: !!L[k].lock }]));
   const water = { supply: W.supply === null ? null : num(W.supply, 1, 1e6, 'подача води'), minutes: num(W.minutes, 1, 1440, 'тривалість поливу'), reserve: num(W.reserve, 0, 100, 'запас'), headerD: PIPES.includes(W.headerD) ? W.headerD : 20 };
   const T = d.labels && typeof d.labels === 'object' ? { labels: { hide: !!d.labels.hide, alpha: num(d.labels.alpha ?? 1, .1, 1, 'прозорість підписів') } } : {};
-  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, ...T, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), varieties, objects, sections, seasons,
+  const Q = { ...MOWING, model: d.mower && d.mower !== MOWERS.lme180.width ? 'own' : MOWING.model, ...obj(d.mowing) };
+  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, ...T, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), mowing: { model: one(Q.model, MOWERS, 'own'), speed: num(Q.speed, .5, 15, 'швидкість косарки'), bag: num(Q.bag, 0, 1e5, 'травозбірник'), empty: num(Q.empty, 0, 60, 'травозбірник') }, varieties, objects, sections, seasons,
     activeSeasonId: sIds.has(d.activeSeasonId) ? d.activeSeasonId : seasons[0].id };
 }
 

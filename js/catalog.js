@@ -80,6 +80,11 @@ export const MATERIALS = {
   paving: { name: 'Бруківка', color: '#b3aca3' }, sand: { name: 'Пісок', color: '#e2d09f' }, boards: { name: 'Дошки', color: '#c79c67' },
   wild: { name: 'Необроблена земля', color: '#d3c9a4', hatch: '#8c7f4d' },
 };
+/** Косарки: ширина захвату, м; рекомендована площа, м²; травозбірник, л. */
+export const MOWERS = {
+  lme180: { name: 'Tatra Garden LME 180', width: .4, area: 600, bag: 35, url: 'https://hotline.ua/ua/dacha_sad-gazonokosilki/tatragarden-lme-180/' },
+  own: { name: 'Інша косарка' },
+};
 export const BUILDINGS = { house: { name: 'Будинок', color: '#b5695a' }, shed: { name: 'Сарай', color: '#94785c' }, garage: { name: 'Гараж', color: '#8b919b' },
   kitchen: { name: 'Літня кухня', color: '#c08a56' }, coop: { name: 'Курник', color: '#b89b4f' }, compost: { name: 'Компост', color: '#6f6043' }, terrace: { name: 'Альтанка', color: '#a9805a' }, other: { name: 'Інша споруда', color: '#8a8f86' } };
 /** Сад: метри між рядами, у ряді та діаметр крони (крона вибрана умовно, щоб сусіди не змикалися). */

@@ -5,7 +5,7 @@ const { chromium } = require(process.env.PW || 'playwright'), assert = require('
   const b = await chromium.launch(), errors = [], ctx = await quiet(b, { viewport: { width: 1300, height: 950 } }), p = await ctx.newPage(); p.setDefaultTimeout(8000);
   p.on('pageerror', e => errors.push(String(e))); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   const run = (p, touch) => ({ wait: n => p.waitForTimeout(n || 160), at: async (x, y) => { const c = p.locator('#plan'), [vx, vy, s] = (await c.getAttribute('data-view')).split(',').map(Number), r = await c.boundingBox(); return [r.x + (x - vx) * s, r.y + (y - vy) * s]; } });
-  const { wait, at } = run(p), S = async () => { await wait(700); return p.evaluate(() => { for (const k of Object.keys(localStorage)) { try { const d = JSON.parse(localStorage[k]), P = d.project || d; if (P.objects) return P; } catch {} } }); };
+  const { wait, at } = run(p), S = async () => { await wait(700); return p.evaluate(() => { return JSON.parse(localStorage['garden:p:' + localStorage['garden:last']]); }); };
   await p.goto(URL); await wait(400); assert.equal(await p.locator('[data-add=raspberry],[data-add=blackberry]').count(), 0);
   // клумба й квіти поштучно
   await p.click('#menu'); await p.click('[data-a=new]'); await p.fill('#f-nw', '12'); await p.fill('#f-nh', '10'); await p.click('[data-a=create]'); await wait(300);

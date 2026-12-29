@@ -64,3 +64,17 @@ test('нотатка об’єкта й посадки зберігається'
   const p = plan(), b = M.addObject(p, 'bed', { x: 1, y: 1, w: 4, h: 1 }), s = M.addSection(p, b, 'tulip'); b.note = 'гній восени'; s.note = 'з ринку';
   const q = M.parseProject(JSON.stringify(p)); assert.equal(q.objects[0].note, 'гній восени'); assert.equal(q.sections[0].note, 'з ринку'); assert.equal(q.sections[0].cropId, 'tulip');
 });
+test('порядок: верх, низ, крок через перетин, теплиця з грядками, площа газону', () => {
+  const p = plan(), a = M.addObject(p, 'bed', { x: 1, y: 1, w: 2, h: 2 }), l = M.addObject(p, 'cover', { x: 0, y: 0, w: 5, h: 5 }), h = M.addObject(p, 'building', { x: 2, y: 2, w: 2, h: 2 }), far = M.addObject(p, 'bed', { x: 10, y: 10, w: 1, h: 1 }), at = () => M.stackOf(p).map(o => o.id);
+  assert.deepEqual(at(), [l.id, h.id, a.id, far.id]); const lawn = () => M.surfaces(p).rows.find(r => r.id === l.id).area; assert.ok(Math.abs(lawn() - 18) < 1e-6);
+  assert.ok(M.restack(p, [l.id], 'up')); assert.deepEqual(at(), [h.id, l.id, a.id, far.id]); assert.ok(Math.abs(lawn() - 21) < 1e-6);
+  assert.ok(M.restack(p, [l.id], 'up')); assert.deepEqual(at(), [h.id, a.id, l.id, far.id]); assert.ok(!M.restack(p, [l.id], 'up'), 'далека грядка не перетинається');
+  assert.ok(M.restack(p, [l.id], 'top')); assert.equal(at().at(-1), l.id); assert.ok(!M.restack(p, [l.id], 'top')); assert.deepEqual(M.stackOf(M.parseProject(JSON.stringify(p))).map(o => o.id), at());
+  assert.ok(M.restack(p, [l.id], 'bottom')); assert.deepEqual(at(), [l.id, h.id, a.id, far.id]);
+  const g = M.addObject(p, 'greenhouse', { x: 12, y: 0, w: 4, h: 6 }), b = M.addObject(p, 'bed', { x: 13, y: 1, w: 1, h: 3 }); assert.equal(b.parentId, g.id); M.restack(p, [g.id], 'top'); assert.deepEqual(at().slice(-2), [g.id, b.id]);
+  M.restack(p, [a.id, far.id], 'top'); assert.deepEqual(at().slice(-2), [a.id, far.id]);
+});
+test('час покосу: 360 м² з LME 180', () => {
+  const p = plan(), t = M.mowTime(p, 360); assert.ok(Math.abs(t.distance - 1000) < 1e-6); assert.ok(Math.abs(t.walk - 22) < 1e-6); assert.equal(t.bags, 8); assert.equal(Math.round(t.total), 38);
+  p.mowing.bag = 0; assert.equal(M.mowTime(p, 360).bags, 0); const old = JSON.parse(JSON.stringify(p)); delete old.mowing; assert.deepEqual(M.parseProject(old).mowing, M.MOWING); old.mower = .5; assert.equal(M.parseProject(old).mowing.model, 'own');
+});
