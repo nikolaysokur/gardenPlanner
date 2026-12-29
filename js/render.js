@@ -261,9 +261,9 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
     if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }
   }
-  const held = pinned(p, sel);
+  const held = pinned(p, sel); let after = null;
   if (held) { // замок біля вибраного закріпленого об'єкта
-    const r = absRect(p, sel), x = X(r.x + r.w), y = Y(r.y); pills.push(() => { ctx.fillStyle = C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = C.accent; ctx.fillRect(x - 5, y - 1, 10, 7); ctx.beginPath(); ctx.arc(x, y - 1, 3.5, Math.PI, 0); ctx.stroke(); });
+    const r = absRect(p, sel), x = X(r.x + r.w), y = Y(r.y); after = () => { ctx.fillStyle = C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = C.accent; ctx.fillRect(x - 5, y - 1, 10, 7); ctx.beginPath(); ctx.arc(x, y - 1, 3.5, Math.PI, 0); ctx.stroke(); };
   }
   if (sel?.type === 'pipe') {
     ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); sel.points.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); ctx.stroke();
@@ -277,6 +277,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     if (moving) text(`${nf(r.w)} м`, x + w / 2, y + h + gap + 18, 14, C.accent, { halo: C.plot, w: 700 });
     if (moving) text(`${nf(r.h)} м`, x + w + gap + 14, y + h / 2, 14, C.accent, { halo: C.plot, a: 'left', w: 700 });
   }
+  after?.();
   const bar = [0.5, 1, 2, 5, 10, 20, 50, 100, 200].find(k => k * v.s > 50) || 200, by = H - 18;
   ctx.strokeStyle = '#7b8a80'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(14, by - 6); ctx.lineTo(14, by); ctx.lineTo(14 + bar * v.s, by); ctx.lineTo(14 + bar * v.s, by - 6); ctx.stroke();
   text(`${nf(bar)} м`, 14 + bar * v.s / 2, by - 12, 13, '#5c6b62', { w: 400 });
