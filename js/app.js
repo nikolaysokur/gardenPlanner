@@ -842,7 +842,7 @@ function dbHTML() {
 const dlgs = {
   db: dbHTML,
   menu: () => `${head('Проєкт')}${txt('dname', 'Назва', P.name)}
-    <div class="acts">${btn('save', 'Зберегти файл', 'main')}${btn('open', 'Відкрити файл')}</div>
+    <div class="acts">${btn('savecopy', 'Завантажити копію', 'main')}${btn('open', 'Відкрити файл')}</div>${window.showSaveFilePicker && !window.claude?.use ? `<div class="acts">${btn('save', 'Зберегти у вибраний файл')}</div>` : ''}
     <div class="acts">${btn('copy', 'Копіювати як текст')}${btn('paste', 'Вставити текст')}</div>
     <h3>Проєкти в цьому браузері</h3><div class="list">${store.list().map(p => `<button data-a="load" data-id="${esc(p.id)}" ${p.id === P.id ? 'disabled' : ''}><span>${esc(p.name)}</span><small>${p.id === P.id ? 'відкрито' : 'відкрити'}</small></button>`).join('') || '<p class="dim">Браузер не дозволяє зберігати дані. Користуйтеся файлами.</p>'}</div>
     <div class="acts">${btn('new', 'Нова ділянка', 'main')}${btn('sample', 'Приклад')}${btn('tour', 'Навчання')}</div><div class="acts">${btn('askdel', 'Видалити цей проєкт', 'del')}${btn('x', 'Закрити')}</div>`,
@@ -864,9 +864,9 @@ function load(text) {
     open(p); $('dlg').close(); toast(`Відкрито «${p.name}»`);
   } catch (e) { $('dlg').close(); toast(e.message); }
 }
-async function doSave() {
-  const r = await saveFile(P);
-  if (r === 'saved') { dirty = false; flush(); toast('Файл проєкту передано на збереження'); }
+async function doSave(copy) {
+  const known = !window.claude?.use && !copy && window.showSaveFilePicker, r = await saveFile(P, copy);
+  if (r === 'saved') { dirty = false; flush(); toast(known ? 'Збережено у вибраний файл. Наступні збереження оновлять його ж' : copy ? 'Файл завантажується: шукайте його в «Завантаженнях»' : 'Файл проєкту передано на збереження'); }
   if (r === 'unavailable') dialog('text');
 }
 const dActs = {
@@ -880,7 +880,7 @@ const dActs = {
     dbEdit = ''; dialog('db'); toast(`Сорт «${name}» збережено в базі`);
   },
   map: openMap,
-  tour: () => startTour(), x: () => $('dlg').close(), save: () => { $('dlg').close(); doSave(); }, open: () => $('file').click(), paste: () => dialog('paste'), new: () => dialog('new'), askdel: () => dialog('askdel'),
+  tour: () => startTour(), x: () => $('dlg').close(), save: () => { $('dlg').close(); doSave(); }, savecopy: () => { $('dlg').close(); doSave(true); }, open: () => $('file').click(), paste: () => dialog('paste'), new: () => dialog('new'), askdel: () => dialog('askdel'),
   copy: async () => { try { await navigator.clipboard.writeText(JSON.stringify(P)); $('dlg').close(); toast('Скопійовано'); } catch { if (!$('otext')) dialog('text'); $('otext').select(); } },
   dopaste: () => load($('ptext').value),
   load: id => { const t = store.get(id); if (t) { if (timer) flush(); try { open(M.parseProject(t)); $('dlg').close(); } catch (e) { $('dlg').close(); toast(e.message); } } },

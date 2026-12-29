@@ -23,7 +23,8 @@ const handles = new Map(); // проєкт → вибраний файл на д
 export const fileName = p => (p.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim() || 'Город') + '.json';
 
 /** Повертає 'saved' | 'cancelled' | 'unavailable'. */
-export async function saveFile(p) {
+/** copy: звичайне завантаження в папку «Завантаження», без вибору місця. */
+export async function saveFile(p, copy = false) {
   const data = JSON.stringify(p, null, 2), filename = fileName(p);
   if (window.claude?.use) {
     const d = ready ?? await Promise.race([downloads, new Promise(r => setTimeout(r, 4000, null))]);
@@ -31,7 +32,7 @@ export async function saveFile(p) {
     try { await d.save({ filename, data }); return 'saved'; }
     catch (e) { return e?.code === 'declined' ? 'cancelled' : 'unavailable'; }
   }
-  if (window.showSaveFilePicker) {
+  if (window.showSaveFilePicker && !copy) {
     try {
       const h = handles.get(p.id) || await window.showSaveFilePicker({ suggestedName: filename, types: [{ description: 'Проєкт городу', accept: { 'application/json': ['.json'] } }] });
       const w = await h.createWritable(); await w.write(data); await w.close();

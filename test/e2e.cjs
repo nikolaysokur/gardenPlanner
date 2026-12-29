@@ -41,7 +41,7 @@ const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS |
  await p.click('#layers input[data-id=water]'); assert.equal((await S(p)).layers.water.hide, true); assert.ok(!await p.isChecked('#layers input[data-id=water]')); await p.click('#layers input[data-id=water]'); assert.ok(await p.isChecked('#layers input[data-id=water]'));
  await p.click('#hand'); const w2 = JSON.stringify((await S(p)).objects); await drag([3, 6.5], [3.5, 6.5]); assert.equal(JSON.stringify((await S(p)).objects), w2); await p.click('#pick');
  // збереження й повторне відкриття
- await p.evaluate(() => { window.showSaveFilePicker = undefined; }); const [d] = await Promise.all([p.waitForEvent('download', { timeout: 5000 }), (async () => { await p.click('#menu'); await p.click('[data-a=save]'); })()]); await d.saveAs(out + 'out.json');
+ await p.evaluate(() => { window.showSaveFilePicker = () => { throw new Error('копія не має питати місце'); }; }); const [d] = await Promise.all([p.waitForEvent('download', { timeout: 5000 }), (async () => { await p.click('#menu'); await p.click('[data-a=savecopy]'); })()]); await d.saveAs(out + 'out.json');
  s = await S(p); await p.reload(); assert.deepEqual(await S(p), s);
  // план першої версії, вже збережений у браузері
  const v1 = { app: 'garden-planner', schemaVersion: 1, id: 'old', name: 'Старий план', plot: { w: 10, h: 10 }, seasons: [{ id: 's', year: 2027, name: '2027' }], activeSeasonId: 's', objects: [{ id: 'b', type: 'bed', parentId: null, name: 'Контрольна', x: 1, y: 1, w: 4, h: 1 }],
