@@ -88,7 +88,7 @@ export function addPipe(p, points, d = 25) {
   p.objects.push(o); return o;
 }
 export function addObject(p, type, rect, name, extra) {
-  const o = { id: uid(), type, parentId: null, name: name || freeName(p, TYPES[type].name),
+  const o = { id: uid(), type, parentId: null, name: name || freeName(p, extra?.material ? MATERIALS[extra.material].name : TYPES[type].name),
     x: round(rect.x), y: round(rect.y), w: round(rect.w), h: round(rect.h), ...EXTRA[type]?.(), ...extra };
   p.objects.push(o);
   if (type === 'greenhouse') p.objects.forEach(b => reparent(p, b)); else reparent(p, o);
@@ -242,7 +242,7 @@ export function surfaces(p) {
     .filter(r => ['base', 'cover', 'path'].includes(r.type));
   const mow = rows.filter(r => MATERIALS[r.material].mow && r.area > 1e-6), sum = l => l.reduce((s, r) => s + r.area, 0);
   const lawn = sum(mow.filter(r => r.type !== 'path')), path = sum(mow.filter(r => r.type === 'path'));
-  return { rows, mow, lawn, path, total: lawn + path, distance: (lawn + path) / p.mower };
+  return { rows, mow, wild: sum(rows.filter(r => r.material === 'wild')), lawn, path, total: lawn + path, distance: (lawn + path) / p.mower };
 }
 
 export function stats(p, bedFilter = () => true) {

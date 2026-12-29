@@ -1,6 +1,6 @@
 import * as M from './model.js';
 import { round, lineLength, nearest, segments, dist, rectPoly } from './geometry.js';
-import { CROPS, SOURCES, cropById, TYPES, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, PIPES, TANKS } from './catalog.js';
+import { CROPS, SOURCES, cropById, TYPES, PRESETS, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, PIPES, TANKS } from './catalog.js';
 import { store, saveFile } from './storage.js';
 import { irrigation, autoRoute, dripOf } from './water.js';
 import { draw, handles, knots, corners, readColors, nf } from './render.js';
@@ -9,7 +9,7 @@ import { planFromMap, toPlan, fromPlan } from './geo.js';
 import { photo } from './photo.js';
 
 // Більшість іконок: Lucide (ліцензія ISC)
-const ICON = {"bed": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>", "greenhouse": "<path d=\"M3 10a2 2 0 0 1 .7-1.500l7-6a2 2 0 0 1 2.600 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 21v-6a4 4 0 0 1 8 0v6\"/>", "path": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.500a3.500 3.500 0 0 0 0-7h-11a3.500 3.500 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "cover": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"1\" stroke-dasharray=\"2.500 2.500\"/>", "tree": "<path d=\"M10 10v.2A3 3 0 0 1 8.900 16H5a3 3 0 0 1-1-5.800V10a3 3 0 0 1 6 0ZM7 16v6M13 19v3M12 19h8.300a1 1 0 0 0 .7-1.700L18 14h.3a1 1 0 0 0 .7-1.700L16 9h.2a1 1 0 0 0 .8-1.700L13 3l-1.400 1.500\"/>", "bush": "<path d=\"M8 19a4 4 0 0 1-2.240-7.320A3.500 3.500 0 0 1 9 6.030V6a3 3 0 1 1 6 0v.04a3.500 3.500 0 0 1 3.240 5.650A4 4 0 0 1 16 19ZM12 19v3\"/>", "tank": "<path d=\"M7 16.300c2.200 0 4-1.830 4-4.050 0-1.160-.57-2.260-1.710-3.190S7.290 6.750 7 5.300c-.29 1.450-1.140 2.840-2.290 3.760S3 11.100 3 12.250c0 2.220 1.800 4.050 4 4.050zM12.560 6.600A10.970 10.970 0 0 0 14 3.020c.5 2.500 2 4.900 4 6.500s3 3.500 3 5.500a6.980 6.980 0 0 1-11.910 4.970\"/>", "note": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "building": "<path d=\"M3 21V8l9-5 9 5v13zM7 21v-8h10v8M7 17h10\"/>", "pipe": "<path d=\"M3 7h8a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h4M3 5v4M21 15v4\"/>", "tap": "<path d=\"M4 9h9a4 4 0 0 1 4 4v2h-4v-1H4zM9 9V5M6 5h6M15 19v.01\"/>", "sprinkler": "<path d=\"M12 21v-9M8 21h8M12 9V8M7 10 4 8M17 10l3-2M8 6 6 3M16 6l2-3\"/>"};
+const ICON = {"bed": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>", "greenhouse": "<path d=\"M3 10a2 2 0 0 1 .7-1.500l7-6a2 2 0 0 1 2.600 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 21v-6a4 4 0 0 1 8 0v6\"/>", "path": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.500a3.500 3.500 0 0 0 0-7h-11a3.500 3.500 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "cover": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"1\" stroke-dasharray=\"2.500 2.500\"/>", "wild": "<path d=\"M4 4h16v16H4zM4 12l8-8M4 20 20 4M12 20l8-8\"/>", "tree": "<path d=\"M10 10v.2A3 3 0 0 1 8.900 16H5a3 3 0 0 1-1-5.800V10a3 3 0 0 1 6 0ZM7 16v6M13 19v3M12 19h8.300a1 1 0 0 0 .7-1.700L18 14h.3a1 1 0 0 0 .7-1.700L16 9h.2a1 1 0 0 0 .8-1.700L13 3l-1.400 1.500\"/>", "bush": "<path d=\"M8 19a4 4 0 0 1-2.240-7.320A3.500 3.500 0 0 1 9 6.030V6a3 3 0 1 1 6 0v.04a3.500 3.500 0 0 1 3.240 5.650A4 4 0 0 1 16 19ZM12 19v3\"/>", "tank": "<path d=\"M7 16.300c2.200 0 4-1.830 4-4.050 0-1.160-.57-2.260-1.710-3.190S7.290 6.750 7 5.300c-.29 1.450-1.140 2.840-2.290 3.760S3 11.100 3 12.250c0 2.220 1.800 4.050 4 4.050zM12.560 6.600A10.970 10.970 0 0 0 14 3.020c.5 2.500 2 4.900 4 6.500s3 3.500 3 5.500a6.980 6.980 0 0 1-11.910 4.970\"/>", "note": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "building": "<path d=\"M3 21V8l9-5 9 5v13zM7 21v-8h10v8M7 17h10\"/>", "pipe": "<path d=\"M3 7h8a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h4M3 5v4M21 15v4\"/>", "tap": "<path d=\"M4 9h9a4 4 0 0 1 4 4v2h-4v-1H4zM9 9V5M6 5h6M15 19v.01\"/>", "sprinkler": "<path d=\"M12 21v-9M8 21h8M12 9V8M7 10 4 8M17 10l3-2M8 6 6 3M16 6l2-3\"/>"};
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 
 const $ = id => document.getElementById(id);
@@ -280,7 +280,8 @@ cv.addEventListener('wheel', e => { e.preventDefault(); const q = pos(e); zoom(M
 
 /* ---------- дії ---------- */
 function setHand(v) { hand = v; if (trace?.ruler) trace = null; $('hand').setAttribute('aria-pressed', String(v)); $('pick').setAttribute('aria-pressed', String(!v)); }
-function add(type) {
+function add(key) {
+  const preset = PRESETS[key], type = preset?.type || key;
   setHand(false); shaping = false;
   const T = TYPES[type]; if (P.layers[T.layer]) edit(() => { delete P.layers[T.layer]; }); // щоб новий об'єкт було видно
   if (type === 'pipe') { if (trace && !trace.ruler) return endTrace(false); sel = null; trace = { pts: [], cur: null }; return refresh(); }
@@ -296,7 +297,7 @@ function add(type) {
     if (!others.some(o => hits(r, o))) { rect = r; break search; }
   }
   if (!rect) { rect = { x: Math.max(0, round(cx - w / 2, 1)), y: Math.max(0, round(cy - h / 2, 1)), w: Math.min(w, P.plot.w), h: Math.min(h, P.plot.h) }; toast('Поруч немає вільного місця: пересуньте об\'єкт'); }
-  edit(() => { sel = M.addObject(P, type, rect).id; }); select(sel);
+  edit(() => { sel = M.addObject(P, type, rect, undefined, preset && { material: key }).id; }); select(sel);
 }
 const geoMap = createMap({
   onMove: v => store.geo(P.id, v),
@@ -447,8 +448,8 @@ function panelHTML() {
   if (!o && tab === 'water') return waterHTML();
   if (!o && tab === 'mow') return mowHTML();
   if (!o) {
-    const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline;
-    return `<div data-view="home">${tabs()}<h2>Ділянка ${own ? `${nf(a / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`}</h2><p class="dim">${nf(a, own ? 0 : 2)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
+    const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline, wild = M.surfaces(P).wild;
+    return `<div data-view="home">${tabs()}<h2>Ділянка ${own ? `${nf(a / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`}</h2><p class="dim">${nf(a, own ? 0 : 2)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${wild ? ` Необроблено ${nf(wild, 1)} м².` : ''}${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
     <div class="row">${num('pw', own ? 'Найбільша ширина' : 'Ширина', P.plot.w)}${num('ph', own ? 'Найбільша довжина' : 'Довжина', P.plot.h)}${num('north', 'Північ від верху', P.plot.north, '°')}</div>
     <div class="acts">${btn('map', P.plot.geo ? 'Змінити на мапі' : 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}
     <div class="row"><label class="f">Сезон<select id="f-season" data-k="season">${P.seasons.map(s => `<option value="${s.id}" ${s.id === P.activeSeasonId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><div class="f">&nbsp;${btn('season', 'Новий сезон')}</div></div>
@@ -514,7 +515,7 @@ function renderPanel() {
   panelFrame = requestAnimationFrame(() => {
     panelFrame = 0; if (!P) return;
     fill($('panel'), panelHTML()); fill($('layers'), layersHTML());
-    fill($('palette'), Object.entries(TYPES).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler}" style="--c:${LAYER_COLOR[t.layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
+    fill($('palette'), Object.entries(TYPES).flatMap(e => [e, ...Object.entries(PRESETS).filter(([, t]) => t.after === e[0])]).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler}" style="--c:${LAYER_COLOR[t.layer || TYPES[t.type].layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
   });
 }
 const LIM = { w: [.1, 1000], h: [.1, 1000], x: [-1000, 1000], y: [-1000, 1000], pw: [1, 1000], ph: [1, 1000], north: [0, 360], rowSpacing: [.02, 10], holeSpacing: [.02, 10],  m0: [0, 10], m1: [0, 10], m2: [0, 10], m3: [0, 10], mall: [0, 10], cx: [-1000, 1000], cy: [-1000, 1000], diam: [.1, 1000], volume: [0, 1e6], sflow: [0, 1e5], supply: [1, 1e6], minutes: [1, 1440], reserve: [0, 100], mower: [10, 500], dstep: [5, 1000], dflow: [0, 1000], devery: [1, 20], plantsPerHole: [1, 100], direction: [0, 180], offsetRow: [-10, 10], offsetHole: [-10, 10] };

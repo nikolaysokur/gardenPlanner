@@ -51,6 +51,8 @@ export const TYPES = {
   tap: { name: 'Кран', layer: 'water', w: 0.3, h: 0.3, round: true, inHouse: true },
   sprinkler: { name: 'Дощувач', layer: 'water', w: 6, h: 6, round: true, inHouse: true },
 };
+/** Кнопки, що додають покриття з готовим матеріалом. */
+export const PRESETS = { wild: { name: 'Необроблена', type: 'cover', after: 'cover' } };
 /** Знизу догори. */
 export const LAYERS = { covers: 'Покриття', paths: 'Доріжки', builds: 'Споруди', beds: 'Грядки', garden: 'Сад', water: 'Полив', notes: 'Виноски' };
 export const LAYER_COLOR = { covers: '#a6c98c', paths: '#c8ba9b', builds: '#84bcc1', beds: '#b18c63', garden: '#4f9461', water: '#6da7c4', notes: '#c8ac5e' };
@@ -59,6 +61,7 @@ export const MATERIALS = {
   lawn: { name: 'Газон', color: '#b5d197', mow: true }, grass: { name: 'Трава', color: '#cbd9a6', mow: true },
   soil: { name: 'Ґрунт', color: '#c9ac86' }, mulch: { name: 'Мульча', color: '#a88361' }, gravel: { name: 'Гравій', color: '#d1c3a9' },
   paving: { name: 'Бруківка', color: '#b3aca3' }, sand: { name: 'Пісок', color: '#e2d09f' }, boards: { name: 'Дошки', color: '#c79c67' },
+  wild: { name: 'Необроблена земля', color: '#d3c9a4', hatch: '#8c7f4d' },
 };
 export const BUILDINGS = { house: { name: 'Будинок', color: '#b5695a' }, shed: { name: 'Сарай', color: '#94785c' }, garage: { name: 'Гараж', color: '#8b919b' },
   kitchen: { name: 'Літня кухня', color: '#c08a56' }, coop: { name: 'Курник', color: '#b89b4f' }, compost: { name: 'Компост', color: '#6f6043' }, terrace: { name: 'Альтанка', color: '#a9805a' }, other: { name: 'Інша споруда', color: '#8a8f86' } };

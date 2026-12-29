@@ -23,6 +23,7 @@ const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS |
  await p.click('#menu'); await p.click('[data-a=new]'); await p.fill('#f-nw', '20'); await p.fill('#f-nh', '20'); await p.click('[data-a=create]'); await p.waitForTimeout(150);
  for (const t of ['building', 'cover', 'path', 'tree', 'bush', 'tap', 'sprinkler', 'note', 'greenhouse', 'bed']) { await p.click(`[data-add=${t}]`); await p.waitForTimeout(60); }
  s = await S(p); assert.equal(s.objects.length, 10); await shot(p, 'a5');
+ await p.click('[data-add=wild]'); s = await S(p); const wild = s.objects.at(-1); assert.deepEqual([wild.type, wild.material, wild.name], ['cover', 'wild', 'Необроблена земля 1']); await shot(p, 'wild'); await p.click('#plot'); await p.waitForTimeout(60); assert.match(await p.textContent('#panel'), /Необроблено [\d,]+ м²/); await p.click('#undo');
  for (let i = 0; i < 10; i++) await p.click('#undo'); s = await S(p); assert.equal(s.objects.length, 0);
  await p.selectOption('#snap', '0.1'); await p.click('[data-add=building]'); await p.selectOption('#f-kind', 'house'); await p.fill('#f-w', '7,35'); await p.press('#f-w', 'Enter'); await p.fill('#f-h', '9.2'); await p.press('#f-h', 'Enter'); s = await S(p);
  assert.deepEqual([s.objects[0].w, s.objects[0].h, s.objects[0].kind, s.objects[0].name], [7.35, 9.2, 'house', 'Будинок']);

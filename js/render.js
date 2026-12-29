@@ -53,6 +53,11 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const ground = (r, m) => {
     const [x, y, w, h] = box(r), M = MATERIALS[m];
     ctx.fillStyle = M.color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r === plot ? 0 : 3); ctx.fill();
+    if (M.hatch) { // необроблене: штрихування навскіс
+      const x0 = Math.max(x, 0), y0 = Math.max(y, 0), x1 = Math.min(x + w, W), y1 = Math.min(y + h, H), g = 11; if (x1 <= x0 || y1 <= y0) return;
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip(); ctx.strokeStyle = M.hatch; ctx.lineWidth = 1; ctx.beginPath();
+      for (let k = Math.floor((x0 + y0 - x - y) / g) * g + x + y; k < x1 + y1; k += g) { ctx.moveTo(k - y0, y0); ctx.lineTo(k - y1, y1); } ctx.stroke(); ctx.restore();
+    }
     if (!M.mow || v.s < 5) return;
     // дрібні крапки трави; крок росте, коли план віддалено
     const g = v.s < 14 ? 2 : v.s < 30 ? 1 : .5; ctx.fillStyle = '#4f7d3455';
@@ -73,7 +78,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const labels = [];
   for (const [type, layer] of [['cover', 'covers'], ['path', 'paths']]) if (on(layer)) for (const o of p.objects) if (o.type === type && !o.parentId && seen(all.get(o.id))) {
     const r = all.get(o.id); if (pic) ctx.globalAlpha = .5; ground(r, o.material); ctx.globalAlpha = 1;
-    ctx.strokeStyle = MATERIALS[o.material].mow ? '#7ea667' : '#b3a488'; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(...box(r), 3); ctx.stroke(); if (type === 'cover' && !p.objects.some(k => ['bed', 'building', 'greenhouse'].includes(k.type) && overlapArea(all.get(k.id), r))) labels.push(() => named(o, r, 24));
+    ctx.strokeStyle = MATERIALS[o.material].hatch || (MATERIALS[o.material].mow ? '#7ea667' : '#b3a488'); ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(...box(r), 3); ctx.stroke(); if (type === 'cover' && !p.objects.some(k => ['bed', 'building', 'greenhouse'].includes(k.type) && overlapArea(all.get(k.id), r))) labels.push(() => named(o, r, 24));
   }
 
   // сітка: найдрібніший крок, що дає не менше 9 px

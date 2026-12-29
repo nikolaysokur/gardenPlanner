@@ -77,3 +77,8 @@ test('усі види об\'єктів зберігаються й копіюю�
   const p = M.createProject(); for (const t of Object.keys(TYPES)) t === 'pipe' ? M.addPipe(p, [[1, 1], [3, 1], [3, 4]]) : M.addObject(p, t, { x: 2, y: 2, w: 3, h: 3 });
   for (const o of [...p.objects]) M.duplicate(p, o); assert.deepEqual(M.parseProject(JSON.stringify(p)), p);
 });
+
+test('необроблена земля: окрема площа без грядок, не входить у покос', () => {
+  const p = M.createProject({ w: 20, h: 10 }); p.plot.base = 'lawn'; M.addObject(p, 'cover', { x: 0, y: 0, w: 10, h: 10 }, undefined, { material: 'wild' }); M.addObject(p, 'bed', { x: 1, y: 1, w: 2, h: 5 });
+  const s = M.surfaces(p); assert.equal(s.wild, 90); assert.equal(s.total, 100); assert.equal(M.parseProject(JSON.stringify(p)).objects[0].material, 'wild');
+});
