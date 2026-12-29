@@ -1,6 +1,6 @@
 // Перевірка в браузері: npm start -- -p 8123, потім node test/e2e.cjs (потрібен playwright)
 const { chromium, devices } = require(process.env.PW || 'playwright'); const assert = require('assert');
-const U = 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
+const U = process.env.URL || 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
 (async () => {
  const b = await chromium.launch(), errs = [];
  const watch = p => { p.setDefaultTimeout(5000); p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && !/ERR_|Failed to load/.test(m.text()) && errs.push(m.text())); };
@@ -52,5 +52,9 @@ const U = 'http://localhost:8123/', out = process.env.SHOTS || '/tmp/e2e/';
  const m = await p.locator('#plan').boundingBox(); await p.tap('[data-add=pipe]'); await p.touchscreen.tap(m.x + 60, m.y + 150); await p.touchscreen.tap(m.x + 150, m.y + 150); await p.waitForTimeout(100); await shot(p, 'm3'); await p.tap('#pipeok'); await p.waitForTimeout(150); assert.match(await p.textContent('#panel h2'), /Труба/);
  c = await b.newContext({ viewport: { width: 973, height: 947 }, colorScheme: 'dark' }); p = await c.newPage(); watch(p); await p.goto(U); await p.waitForTimeout(500); assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('#app')).backgroundColor), 'rgb(255, 255, 255)'); await shot(p, 'dk');
  for (const w of [800, 1017]) { await p.setViewportSize({ width: w, height: 842 }); await p.waitForTimeout(150); assert.ok(await p.evaluate(() => ['.bar', 'header', '#left', '#panel'].every(q => { const e = document.querySelector(q); return e.scrollWidth <= e.clientWidth + 1; })), 'ширина ' + w); await shot(p, 'w' + w); }
+ // бокова панель ховається, стан переживає перезавантаження
+ const area = () => p.evaluate(() => document.querySelector('#plan').clientWidth); const a0 = await area(); await p.click('#fold'); await p.waitForTimeout(150); assert.ok(!await p.isVisible('#left')); assert.ok(await area() > a0 + 150); await shot(p, 'f1');
+ await p.reload(); await p.waitForTimeout(300); assert.ok(!await p.isVisible('#left')); await p.click('#fold'); await p.waitForTimeout(150); assert.ok(await p.isVisible('#left')); assert.equal(await area(), a0);
+ await p.reload(); await p.waitForTimeout(300); assert.ok(await p.isVisible('#left')); await p.setViewportSize({ width: 828, height: 674 }); await p.waitForTimeout(200); await shot(p, 'f2');
  console.log('errors', errs); await b.close(); assert.equal(errs.length, 0); console.log('OK');
 })().catch(e => { console.error(e); process.exit(1); });

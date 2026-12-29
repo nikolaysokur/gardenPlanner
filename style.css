@@ -1,9 +1,9 @@
-:root{color-scheme:only light;
+:root{color-scheme:only light!important;
 --bar:#276749;--ui:#fff;--ink:#1d2b23;--dim:#5f6f66;
 --line:#dfe4df;--field:#f3f5f1;--accent:#276749;--danger:#b23a2a;--mint:#e4efe8;
 --out:#e9ece6;--plot:#f4f2e8;--grid:#0000000d;--grid2:#0000001c;
 --soil:#a37c58;--soil2:#7b5b40;--glass:#cfe4e4b8;--glass2:#3f8d98;--warn:#fdf1da}
-*{box-sizing:border-box;min-width:0}
+*{box-sizing:border-box;min-width:0;scrollbar-width:thin;scrollbar-color:#cbd5cd transparent}
 html,body{height:100%}
 body{margin:0;background:#fafafa;color:var(--ink);font:15px/1.4 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;overscroll-behavior:none;padding:12px}
 #app{height:100%;display:flex;flex-direction:column;background:var(--ui);border:1px solid var(--line);border-radius:20px;overflow:hidden}
@@ -25,6 +25,9 @@ main{flex:1;display:grid;grid-template-columns:194px minmax(0,1fr) 282px;min-hei
 .tick{flex:none;display:flex;align-items:center;gap:5px;min-height:40px;color:var(--dim)}input[type=checkbox]{accent-color:var(--bar);width:16px;height:16px;flex:none;margin:0}
 #north{position:absolute;right:20px;top:10px;display:grid;justify-items:center;gap:3px;font-size:13px;color:var(--dim);pointer-events:none}#north svg{width:16px;height:22px;fill:#4f7560;stroke:none}
 #chip{position:absolute;left:16px;top:12px;background:var(--ui);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:14px;color:var(--dim);pointer-events:none}
+#fold{position:absolute;left:0;top:50%;transform:translateY(-50%);z-index:2;width:20px;min-height:52px;padding:0;display:grid;place-items:center;border-left:0;border-radius:0 9px 9px 0;color:var(--dim)}#fold:hover{background:var(--mint);color:var(--accent)}#fold svg{width:16px;height:16px}
+.noleft #fold svg{transform:scaleX(-1)}
+@media(min-width:761px){main.noleft{grid-template-columns:minmax(0,1fr) 282px}.noleft #left{display:none}}
 #stage{flex:1;min-height:0;position:relative;background:var(--out);overflow:hidden}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outline-offset:-3px;-webkit-user-select:none;user-select:none}
 .zoom,#toast,#pipebar{position:absolute}
@@ -76,7 +79,7 @@ dialog::backdrop{background:#0008}
 .tabs{display:flex;gap:4px;margin-bottom:14px;background:var(--field);border-radius:10px;padding:4px}.tabs button{border:0;flex:1;padding:0 6px;min-height:40px;background:none}.tabs button[aria-pressed=true]{background:var(--bar);color:#fff;font-weight:600}
 .sides{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:4px}.sides .f{font-size:13px}.sides .f input:not([type=color]){padding:0 6px}
 .narrow{display:none}
-@media(max-width:940px) and (min-width:761px){main{grid-template-columns:172px minmax(0,1fr) 262px}#left{padding:16px 10px}#palette button{padding:0 6px}.bar{gap:7px;padding-inline:8px}}
+@media(max-width:940px) and (min-width:761px){main{grid-template-columns:172px minmax(0,1fr) 262px}main.noleft{grid-template-columns:minmax(0,1fr) 262px}#left{padding:16px 10px}#palette button{padding:0 6px}.bar{gap:7px;padding-inline:8px}}
 @media(max-width:860px){#pick span{display:none}}
 @media(max-width:760px){
 body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
@@ -86,7 +89,7 @@ body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
 main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 46%}
 main.shut{grid-template-rows:auto minmax(0,1fr) 44px}main.shut #panel{display:none}
 aside{border:0;border-top:1px solid var(--line)}#panel{padding:4px 16px calc(20px + env(safe-area-inset-bottom,0px))}
-.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button,.bar .tick:first-of-type,#chip{display:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
+.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button,.bar .tick:first-of-type,#chip,#fold{display:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
 #toast{bottom:68px}
 #grip{border:0;display:flex;align-items:center;justify-content:center;gap:10px;background:none;border-radius:0;flex:none}
 #grip span{width:36px;height:4px;border-radius:2px;background:var(--dim)}#grip b{font-size:14px;font-weight:500;color:var(--dim)}

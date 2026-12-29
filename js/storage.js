@@ -5,7 +5,7 @@ const ls = f => { try { return f(window.localStorage); } catch { return undefine
 export const store = {
   put: p => ls(s => { s.setItem(PRE + p.id, JSON.stringify(p)); s.setItem(LAST, p.id); return true; }) === true,
   get: id => ls(s => s.getItem(PRE + id)) || null,
-  flag: (k, set) => ls(s => set ? s.setItem('garden:' + k, '1') : s.getItem('garden:' + k)),
+  flag: (k, set) => ls(s => set !== undefined ? s.setItem('garden:' + k, set ? '1' : '') : s.getItem('garden:' + k)),
   last: () => ls(s => s.getItem(PRE + s.getItem(LAST))) || null,
   remove: id => ls(s => s.removeItem(PRE + id)),
   list: () => ls(s => Object.keys(s).filter(k => k.startsWith(PRE)).map(k => {

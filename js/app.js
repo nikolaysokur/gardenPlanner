@@ -543,6 +543,17 @@ $('file').addEventListener('change', async e => { const f = e.target.files[0]; e
 for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => { tab = 'plan'; select(null); if (W < 700) document.querySelector('main').classList.remove('shut'); fit(); }, undo: () => travel(undo, redo), redo: () => travel(redo, undo), pick: () => setHand(false), hand: () => setHand(true), pipeok: () => endTrace(true), pipeno: () => endTrace(false), zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), fit: () => fit() })) $(id).addEventListener('click', f);
 $('grid').addEventListener('change', () => refresh(false)); $('snapon').addEventListener('change', () => { $('snap').disabled = !$('snapon').checked; });
 $('palette').addEventListener('click', e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); });
+function fold(hide) {
+  document.querySelector('main').classList.toggle('noleft', hide); const t = hide ? "Показати панель об'єктів" : "Сховати панель об'єктів";
+  const b = $('fold'); b.setAttribute('aria-expanded', String(!hide)); b.setAttribute('aria-label', t); b.title = t;
+}
+fold(!!store.flag('noleft'));
+$('fold').addEventListener('click', () => {
+  // увесь план був видно: вписати його знову, інакше лишити ту саму середину
+  const whole = view.x <= 0 && view.y <= 0 && view.x + W / view.s >= P.plot.w && view.y + H / view.s >= P.plot.h, w0 = W, hide = $('fold').getAttribute('aria-expanded') === 'true';
+  fold(hide); store.flag('noleft', hide); W = cv.clientWidth; H = cv.clientHeight;
+  if (whole) fit(true); else { view.x -= (W - w0) / 2 / view.s; paint(); }
+});
 $('grip').addEventListener('click', () => { const s = document.querySelector('main').classList.toggle('shut'); $('grip').setAttribute('aria-expanded', String(!s)); $('griptext').textContent = s ? 'Показати панель' : 'Згорнути панель'; });
 addEventListener('pagehide', () => timer && flush());
 document.addEventListener('visibilitychange', () => { if (document.hidden && timer) flush(); });

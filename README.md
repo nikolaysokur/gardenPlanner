@@ -1,6 +1,6 @@
 # Планувальник городу, прототип
 
-Статичний сайт без збірки й залежностей: `index.html`, `style.css`, `js/`. Його можна викласти на GitHub Pages як є.
+Статичний сайт без збірки й залежностей: `index.html`, `style.css`, `js/`. GitHub Pages: Settings → Pages → Deploy from a branch → `main`, `/ (root)`.
 
 - `npm start` запускає локальний сервер (модулі не працюють через `file://`), `npm test` запускає тести (Node 22+).
 - `node test/e2e.cjs` перевіряє редактор у браузері (потрібен Playwright і сервер на порту 8123).
