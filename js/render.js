@@ -2,6 +2,7 @@
 import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
 import { plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
+import { drawPhoto } from './photo.js';
 import { MATERIALS, BUILDINGS } from './catalog.js';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
@@ -58,15 +59,20 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     for (let j = Math.max(0, Math.floor((v.y - r.y) / g)); j < Math.min(r.h, v.y + H / v.s - r.y) / g; j++)
       for (let i = Math.max(0, Math.floor((v.x - r.x) / g)); i < Math.min(r.w, v.x + W / v.s - r.x) / g - .5; i++) { const px = (i + (j % 2 ? .75 : .25)) * g, py = (j + .5) * g; if (px < r.w && py < r.h) ctx.fillRect(x + px * v.s, y + py * v.s, 1.5, 1.5); }
   };
-  ctx.save(); trail(); ctx.fillStyle = C.plot; ctx.fill(); ctx.clip();
-  if (p.plot.base !== 'soil') ground(plot, p.plot.base);
-  ctx.restore();
+  const pic = p.plot.geo?.show, halo = pic ? { halo: '#fffc' } : {};
+  if (pic) { // знімок видно всюди, але за межами ділянки він блідий
+    drawPhoto(ctx, p.plot.geo, v, W, H, dpr); if (!shaping) { trail(); ctx.rect(0, 0, W, H); ctx.fillStyle = C.out; ctx.globalAlpha = .6; ctx.fill('evenodd'); ctx.globalAlpha = 1; }
+  } else {
+    ctx.save(); trail(); ctx.fillStyle = C.plot; ctx.fill(); ctx.clip();
+    if (p.plot.base !== 'soil') ground(plot, p.plot.base);
+    ctx.restore();
+  }
   const all = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
   const tag = (t, x, y) => { const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = 1; text(t, x, y + 1, 13, '#3b4a40'); };
   const named = (o, r, min = 30) => { const [x, y, w, h] = box(r); if (w > width(o.name, 13) + 16 && h > min) tag(o.name, x + w / 2, y + Math.min(18, h / 2)); else if (h > width(o.name, 13) + 16 && w > min - 8) { ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-Math.PI / 2); tag(o.name, 0, 0); ctx.restore(); } };
   const labels = [];
   for (const [type, layer] of [['cover', 'covers'], ['path', 'paths']]) if (on(layer)) for (const o of p.objects) if (o.type === type && !o.parentId && seen(all.get(o.id))) {
-    const r = all.get(o.id); ground(r, o.material);
+    const r = all.get(o.id); if (pic) ctx.globalAlpha = .5; ground(r, o.material); ctx.globalAlpha = 1;
     ctx.strokeStyle = MATERIALS[o.material].mow ? '#7ea667' : '#b3a488'; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(...box(r), 3); ctx.stroke(); if (type === 'cover' && !p.objects.some(k => ['bed', 'building', 'greenhouse'].includes(k.type) && overlapArea(all.get(k.id), r))) labels.push(() => named(o, r, 24));
   }
 
@@ -82,17 +88,17 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.stroke();
   }
   ctx.restore();
-  ctx.strokeStyle = '#5c6b62'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; trail(); ctx.stroke();
+  trail(); ctx.lineJoin = 'round'; if (pic) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.stroke(); } ctx.strokeStyle = '#5c6b62'; ctx.lineWidth = 2; ctx.stroke();
   if (own) { // довжина кожної сторони зовні контуру
     const cw = signedArea(own) > 0 ? 1 : -1;
     own.forEach((a, i) => {
       const b = own[(i + 1) % own.length], L = dist(a, b); if (L * v.s < 46) return;
       const nx = (b[1] - a[1]) / L * cw, ny = -(b[0] - a[0]) / L * cw; let t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (t > 1.55) t -= Math.PI; else if (t <= -1.6) t += Math.PI;
-      ctx.save(); ctx.translate(X((a[0] + b[0]) / 2) + nx * 14, Y((a[1] + b[1]) / 2) + ny * 14); ctx.rotate(t); text(`${nf(L, 1)} м`, 0, 0, 14, '#4b5b51'); ctx.restore();
+      ctx.save(); ctx.translate(X((a[0] + b[0]) / 2) + nx * 14, Y((a[1] + b[1]) / 2) + ny * 14); ctx.rotate(t); text(`${nf(L, 1)} м`, 0, 0, 14, '#4b5b51', halo); ctx.restore();
     });
   } else {
-  text(`${nf(plot.w)} м`, X(plot.w / 2), Y(0) - 14, 14, '#4b5b51');
-  if (X(0) > 26 || X(0) < 0) { ctx.save(); ctx.translate(X(0) - 12, Y(plot.h / 2)); ctx.rotate(-Math.PI / 2); text(`${nf(plot.h)} м`, 0, 0, 14, '#4b5b51'); ctx.restore(); }
+  text(`${nf(plot.w)} м`, X(plot.w / 2), Y(0) - 14, 14, '#4b5b51', halo);
+  if (X(0) > 26 || X(0) < 0) { ctx.save(); ctx.translate(X(0) - 12, Y(plot.h / 2)); ctx.rotate(-Math.PI / 2); text(`${nf(plot.h)} м`, 0, 0, 14, '#4b5b51', halo); ctx.restore(); }
   }
 
   const R = all;
@@ -186,6 +192,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     for (const word of o.name.split(' ')) { const last = rows.at(-1); if (last && ctx.measureText(`${last} ${word}`).width < w - 8) rows[rows.length - 1] += ` ${word}`; else rows.push(word); }
     rows.forEach((t, i) => text(t, x + w / 2, y + h / 2 + (i - (rows.length - 1) / 2) * size * 1.2, size, '#7a6124')); ctx.restore();
   }
+  if (pic) text('Знімок: Esri, Maxar, Earthstar Geographics', W / 2, H - 8, 10, '#3b4a40', { halo: '#fffc', w: 400 });
   if (trace?.ruler && trace.cur && !trace.pts.length) { ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(trace.cur[0]), Y(trace.cur[1]), 5.5, 0, 7); ctx.stroke(); }
   else if (trace) {
     const pts = trace.cur ? [...trace.pts, trace.cur] : trace.pts;

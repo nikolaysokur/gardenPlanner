@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as M from '../js/model.js'; import { area, simple, commonArea, rectPoly, inPoly, dist } from '../js/geometry.js';
-import { toMetres, planFromMap, parseCoord, parseCorners, toMerc, fromMerc, mapProblem } from '../js/geo.js';
+import { toMetres, planFromMap, parseCoord, parseCorners, toMerc, fromMerc, mapProblem, toPlan, fromPlan } from '../js/geo.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} ≠ ${b}`);
 const L = [[0, 0], [20, 0], [20, 5], [8, 5], [8, 30], [0, 30]], trap = [[0, 0], [20, 0], [16, 30], [2, 30]];
 
@@ -48,4 +48,11 @@ test('координати й посилання Google Maps', () => {
   assert.deepEqual(parseCoord('49.84195, 24.03156'), [49.84195, 24.03156]); assert.deepEqual(parseCoord('(49.8, 24.1)'), [49.8, 24.1]); assert.deepEqual(parseCoord('49,8419; 24,0315'), [49.8419, 24.0315]);
   assert.deepEqual(parseCoord('https://www.google.com/maps/@49.8419,24.0315,19z'), [49.8419, 24.0315]); assert.deepEqual(parseCoord('https://www.google.com/maps/place/X/@49.1,24.1,17z/data=!3d49.8419!4d24.0315'), [49.8419, 24.0315]);
   assert.equal(parseCoord('Львів'), null); assert.equal(parseCoord('149.1, 24'), null); assert.match(parseCorners('49.1, 24.1\nабв\n1,2').error, /Рядок 2/); assert.equal(parseCorners('49.1, 24.1\n49.2, 24.1\n\n49.2, 24.2').pts.length, 3);
+});
+test("прив'язка знімка: кути мапи збігаються з кутами плану, зокрема після зсуву", () => {
+  const pts = [[49, 24], [49.0002, 24.0001], [49.00015, 24.0004], [48.99995, 24.0003]], { outline, geo } = planFromMap(pts), p = M.createProject({});
+  const same = () => pts.forEach((q, i) => { assert.ok(dist(toPlan(p.plot.geo, q), p.plot.outline[i]) < .02); const b = fromPlan(p.plot.geo, p.plot.outline[i]); near(b[0], q[0], 3e-7); near(b[1], q[1], 3e-7); });
+  M.setOutline(p, outline); p.plot.geo = geo; same();
+  const l = p.plot.outline.map(q => [...q]); l.push([-5, p.plot.h + 3]); M.setOutline(p, l); same();
+  assert.deepEqual(M.parseProject(JSON.stringify(p)).plot.geo, p.plot.geo);
 });

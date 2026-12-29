@@ -32,6 +32,7 @@ export function outlineProblem(pts) {
 export function setOutline(p, pts) {
   const x = Math.min(...pts.map(q => q[0])), y = Math.min(...pts.map(q => q[1])), o = pts.map(q => [round(q[0] - x), round(q[1] - y)]);
   p.plot.outline = o; p.plot.w = Math.max(...o.map(q => q[0])); p.plot.h = Math.max(...o.map(q => q[1]));
+  if (p.plot.geo) p.plot.geo = { ...p.plot.geo, x: round(p.plot.geo.x - x), y: round(p.plot.geo.y - y) };
   if (x || y) for (const k of p.objects) if (k.points) k.points = k.points.map(q => [round(q[0] - x), round(q[1] - y)]); else if (!k.parentId) { k.x = round(k.x - x); k.y = round(k.y - y); }
   return { x, y };
 }
@@ -307,6 +308,10 @@ export function parseProject(input) {
     plot.outline = pts.map(q => arr(q, 'контур ділянки')).map(q => [num(q[0], 0, MAX_SIZE, 'контур ділянки'), num(q[1], 0, MAX_SIZE, 'контур ділянки')]);
     if (outlineProblem(plot.outline)) bad('контур ділянки');
     plot.w = Math.max(...plot.outline.map(q => q[0])); plot.h = Math.max(...plot.outline.map(q => q[1]));
+  }
+  if (d.plot.geo) {
+    const g = d.plot.geo, w = "прив'язка до мапи";
+    plot.geo = { at: [num(arr(g.at, w)[0], -85, 85, w), num(g.at[1], -180, 180, w)], x: num(g.x, -1e4, 1e4, w), y: num(g.y, -1e4, 1e4, w), turn: num(g.turn, -7, 7, w), show: !!g.show };
   }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');

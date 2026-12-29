@@ -5,10 +5,15 @@ import { round, area, simple } from './geometry.js';
 export const toMerc = ([lat, lon]) => { const s = Math.sin(lat * Math.PI / 180); return [lon / 360 + .5, .5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)]; };
 export const fromMerc = ([x, y]) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI, (x - .5) * 360];
 
+/** Метрів у градусі довготи й широти, еліпсоїд WGS84. */
+function scale(lat) { const f = lat * Math.PI / 180; return [111412.84 * Math.cos(f) - 93.5 * Math.cos(3 * f) + .118 * Math.cos(5 * f), 111132.92 - 559.82 * Math.cos(2 * f) + 1.175 * Math.cos(4 * f)]; }
+/** Прив'язка плану до мапи: точка at лежить у (x, y) плану, turn: поворот плану в радіанах. */
+export function toPlan(g, [lat, lon]) { const [kx, ky] = scale(g.at[0]), x = (lon - g.at[1]) * kx, y = -(lat - g.at[0]) * ky, c = Math.cos(g.turn), s = Math.sin(g.turn); return [g.x + x * c - y * s, g.y + x * s + y * c]; }
+export function fromPlan(g, [px, py]) { const [kx, ky] = scale(g.at[0]), x = px - g.x, y = py - g.y, c = Math.cos(g.turn), s = Math.sin(g.turn); return [g.at[0] - (-x * s + y * c) / ky, g.at[1] + (x * c + y * s) / kx]; }
+
 /** Точки [широта, довгота] у метри (схід праворуч, північ угорі) від першої точки, еліпсоїд WGS84. */
 export function toMetres(pts) {
-  const [la, lo] = pts[0], f = pts.reduce((s, q) => s + q[0], 0) / pts.length * Math.PI / 180;
-  const ky = 111132.92 - 559.82 * Math.cos(2 * f) + 1.175 * Math.cos(4 * f), kx = 111412.84 * Math.cos(f) - 93.5 * Math.cos(3 * f) + .118 * Math.cos(5 * f);
+  const [la, lo] = pts[0], [kx, ky] = scale(la);
   return pts.map(([a, b]) => [(b - lo) * kx, -(a - la) * ky]);
 }
 /**
@@ -23,7 +28,7 @@ export function planFromMap(coords) {
   });
   const c = Math.cos(turn), s = Math.sin(turn), r = p.map(([x, y]) => [x * c - y * s, x * s + y * c]);
   const x0 = Math.min(...r.map(q => q[0])), y0 = Math.min(...r.map(q => q[1]));
-  return { outline: r.map(([x, y]) => [round(x - x0, 2), round(y - y0, 2)]), north: round((turn * 180 / Math.PI + 360) % 360, 1) % 360 };
+  return { geo: { at: coords[0].map(v => round(v, 8)), x: round(-x0, 3), y: round(-y0, 3), turn: round(turn, 6), show: true }, outline: r.map(([x, y]) => [round(x - x0, 2), round(y - y0, 2)]), north: round((turn * 180 / Math.PI + 360) % 360, 1) % 360 };
 }
 const ok = (a, b) => Math.abs(a) <= 85 && Math.abs(b) <= 180;
 /** Рядок «49.84, 24.03» або посилання Google Maps → [широта, довгота] або null. */

@@ -24,9 +24,16 @@ const svg = t => `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="25
   // 404 на рівні 19: лишається збільшений рівень 18
   assert.ok(await p.evaluate(() => [...document.querySelectorAll('#tiles img')].some(i => i.dataset.ok)));
   await p.mouse.move(m.x + 470, m.y + 260); await p.mouse.down(); await p.mouse.move(m.x + 480, m.y + 270, { steps: 4 }); await p.mouse.up(); assert.equal(await p.locator('#over circle:not(.mid)').count(), 4);
-  await p.click('#mapok'); let s = await S(p); assert.equal(s.plot.outline.length, 4); assert.ok(s.objects.length > 10); assert.ok(!JSON.stringify(s).includes('49.8')); await shot(p, 'map2');
+  await p.click('#mapok'); let s = await S(p); assert.equal(s.plot.outline.length, 4); assert.ok(s.objects.length > 10); assert.ok(s.plot.geo.show); await shot(p, 'map2');
+  // знімок: вимикається; повторне обведення не зсуває об'єкти відносно землі
+  await p.click('#layers [data-a=photo]'); assert.equal((await S(p)).plot.geo.show, false); await shot(p, 'pic0'); await p.click('#layers [data-a=photo]'); s = await S(p); assert.ok(s.plot.geo.show);
+  const rel = k => { const t = k.objects.find(o => o.name === 'Яблуня'), g = k.plot.geo; return [t.x - g.x, t.y - g.y].map(v => Math.round(v * 100)); }, r0 = rel(s);
+  await p.click('[data-a=map]'); await p.waitForTimeout(300); const k = await p.locator('#over circle:not(.mid)').first().boundingBox(); await p.mouse.move(k.x + k.width / 2, k.y + k.height / 2); await p.mouse.down(); await p.mouse.move(k.x - 50, k.y - 30, { steps: 5 }); await p.mouse.up(); await p.click('#mapok');
+  const s2 = await S(p); assert.notDeepEqual(s2.plot.outline, s.plot.outline); assert.deepEqual(rel(s2), r0); await shot(p, 'pic1');
+  // старий план без прив'язки: відновлюється зі збережених кутів
+  await p.evaluate(() => { const k = 'garden:p:' + localStorage['garden:last'], q = JSON.parse(localStorage[k]); delete q.plot.geo; localStorage[k] = JSON.stringify(q); }); await p.reload(); await p.waitForTimeout(300); await p.click('#layers [data-a=photo]'); s = await S(p); assert.ok(Math.abs(s.plot.geo.x - s2.plot.geo.x) < 60 && s.plot.geo.show); await p.click('#plot');
   // координати: квадрат 40 × 10 м, нова ділянка
-  await p.click('[data-a=map]'); assert.equal(await p.locator('#over circle:not(.mid)').count(), 4); await p.click('#mapcoords summary');
+  await p.click('[data-a=map]'); await p.waitForTimeout(150); assert.equal(await p.locator('#over circle:not(.mid)').count(), 4); await p.click('#mapcoords summary');
   await p.fill('#maptext', '49.8419, 24.0315\n49.8420, 24.0315\nабв'); await p.click('#mapput'); assert.match(await text(p, '#mapmsg'), /Рядок 3/);
   await p.fill('#maptext', '49.8419, 24.0315\n49.8422, 24.0315\n49.8422, 24.0317\n49.8419, 24.0317'); await p.click('#mapput'); await p.waitForTimeout(200); await p.click('#mapnew');
   s = await S(p); assert.equal(s.objects.length, 0); assert.deepEqual(s.plot.outline.map(q => q.map(Math.round)), [[0, 33], [0, 0], [14, 0], [14, 33]]); assert.equal(s.plot.north, 0);

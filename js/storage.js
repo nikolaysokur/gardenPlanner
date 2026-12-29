@@ -8,7 +8,7 @@ export const store = {
   flag: (k, set) => ls(s => set !== undefined ? s.setItem('garden:' + k, set ? '1' : '') : s.getItem('garden:' + k)),
   last: () => ls(s => s.getItem(PRE + s.getItem(LAST))) || null,
   remove: id => ls(s => { s.removeItem(PRE + id); s.removeItem('garden:geo:' + id); }),
-  /** Де на мапі ділянка: лише в цьому браузері, у файл проєкту координати не потрапляють. */
+  /** Останнє положення мапи для проєкту. */
   geo: (id, v) => ls(s => v ? s.setItem('garden:geo:' + id, JSON.stringify(v)) : JSON.parse(s.getItem('garden:geo:' + id))),
   list: () => ls(s => Object.keys(s).filter(k => k.startsWith(PRE)).map(k => {
     try { const p = JSON.parse(s.getItem(k)); return { id: k.slice(PRE.length), name: String(p.name) }; } catch { return null; }

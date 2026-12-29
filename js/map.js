@@ -3,8 +3,8 @@
 import { toMerc, fromMerc, toMetres, mapProblem, parseCoord, parseCorners } from './geo.js';
 import { area, dist } from './geometry.js';
 import { nf } from './render.js';
+import { TILE } from './photo.js';
 
-const TILE = (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?blankTile=false`;
 const FIND = q => `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=uk&q=${encodeURIComponent(q)}`;
 const TOP = 19, ZMAX = 21.5, ZDRAW = 15;
 const $ = id => document.getElementById(id);

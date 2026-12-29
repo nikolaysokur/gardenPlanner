@@ -5,7 +5,8 @@ import { store, saveFile } from './storage.js';
 import { irrigation, autoRoute, dripOf } from './water.js';
 import { draw, handles, knots, corners, readColors, nf } from './render.js';
 import { createMap } from './map.js';
-import { planFromMap } from './geo.js';
+import { planFromMap, toPlan, fromPlan } from './geo.js';
+import { photo } from './photo.js';
 
 // Більшість іконок: Lucide (ліцензія ISC)
 const ICON = {"bed": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>", "greenhouse": "<path d=\"M3 10a2 2 0 0 1 .7-1.500l7-6a2 2 0 0 1 2.600 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 21v-6a4 4 0 0 1 8 0v6\"/>", "path": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.500a3.500 3.500 0 0 0 0-7h-11a3.500 3.500 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "cover": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"1\" stroke-dasharray=\"2.500 2.500\"/>", "tree": "<path d=\"M10 10v.2A3 3 0 0 1 8.900 16H5a3 3 0 0 1-1-5.800V10a3 3 0 0 1 6 0ZM7 16v6M13 19v3M12 19h8.300a1 1 0 0 0 .7-1.700L18 14h.3a1 1 0 0 0 .7-1.700L16 9h.2a1 1 0 0 0 .8-1.700L13 3l-1.400 1.500\"/>", "bush": "<path d=\"M8 19a4 4 0 0 1-2.240-7.320A3.500 3.500 0 0 1 9 6.030V6a3 3 0 1 1 6 0v.04a3.500 3.500 0 0 1 3.240 5.650A4 4 0 0 1 16 19ZM12 19v3\"/>", "tank": "<path d=\"M7 16.300c2.200 0 4-1.830 4-4.050 0-1.160-.57-2.260-1.710-3.190S7.290 6.750 7 5.300c-.29 1.450-1.140 2.840-2.290 3.760S3 11.100 3 12.250c0 2.220 1.800 4.050 4 4.050zM12.560 6.600A10.970 10.970 0 0 0 14 3.020c.5 2.500 2 4.900 4 6.500s3 3.500 3 5.500a6.980 6.980 0 0 1-11.910 4.970\"/>", "note": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "building": "<path d=\"M3 21V8l9-5 9 5v13zM7 21v-8h10v8M7 17h10\"/>", "pipe": "<path d=\"M3 7h8a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h4M3 5v4M21 15v4\"/>", "tap": "<path d=\"M4 9h9a4 4 0 0 1 4 4v2h-4v-1H4zM9 9V5M6 5h6M15 19v.01\"/>", "sprinkler": "<path d=\"M12 21v-9M8 21h8M12 9V8M7 10 4 8M17 10l3-2M8 6 6 3M16 6l2-3\"/>"};
@@ -57,7 +58,7 @@ function travel(from, to) {
 const sample = M.sampleProject;
 const pickSample = () => { sel = P.objects.find(o => o.name === 'Картопля')?.id || null; refresh(); };
 function open(p, { fresh = true } = {}) {
-  P = p; sel = null; trace = null; shaping = false; tab = 'plan'; undo = []; redo = []; dirty = false; flush(); refresh();
+  P = p; sel = null; trace = null; shaping = false; photo.reset(); tab = 'plan'; undo = []; redo = []; dirty = false; flush(); refresh();
   if (fresh) fit(true);
 }
 function select(id) { sel = id; shaping = false; if (id) reveal(); $('panel').scrollTop = 0; refresh(); }
@@ -300,12 +301,26 @@ function add(type) {
 const geoMap = createMap({
   onMove: v => store.geo(P.id, v),
   onApply: (pts, fresh) => {
-    const { outline, north } = planFromMap(pts), was = store.geo(P.id);
+    const { outline, north, geo } = planFromMap(pts), g = ensureGeo(), near = !fresh && g && Math.max(...toPlan(g, pts[0]).map(Math.abs)) < 2000;
+    if (near) { // та сама ділянка: система координат лишається, тож грядки не зсуваються відносно землі
+      edit(() => { P.plot.geo = { ...g, show: true }; const d = M.setOutline(P, pts.map(q => toPlan(g, q))); view.x -= d.x; view.y -= d.y; });
+      select(null); tab = 'plan'; fit(); return toast('Межі оновлено, об’єкти лишилися на своїх місцях');
+    }
+    const was = store.geo(P.id);
     if (fresh) { if (timer) flush(); open(M.createProject({ name: 'Моя ділянка з мапи', year: new Date().getFullYear() + (new Date().getMonth() > 8) })); store.geo(P.id, was); }
-    edit(() => { M.setOutline(P, outline); P.plot.north = north; }); select(null); tab = 'plan'; fit();
+    edit(() => { delete P.plot.geo; M.setOutline(P, outline); P.plot.north = north; P.plot.geo = geo; }); select(null); tab = 'plan'; fit();
     toast(fresh ? 'Створено нову ділянку за мапою' : 'Межі взято з мапи. Повернути можна стрілкою «Скасувати»');
   } });
-const openMap = () => { if ($('dlg').open) $('dlg').close(); trace = null; geoMap.open(store.geo(P.id)); };
+/** Прив'язка до мапи; для планів, обведених до появи знімка, відновлюється зі збережених кутів. */
+function ensureGeo() {
+  if (P.plot.geo) return P.plot.geo;
+  const l = store.geo(P.id)?.pts, o = P.plot.outline; if (!o || !(l?.length > 2)) return null;
+  const { geo, outline } = planFromMap(l), mid = k => { const d = o.map((q, i) => q[k] - outline[i][k]).sort((a, b) => a - b); return d[d.length >> 1]; };
+  return o.length === outline.length ? { ...geo, x: round(geo.x + mid(0)), y: round(geo.y + mid(1)) } : geo;
+}
+photo.onload = () => P && refresh(false);
+photo.onfail = () => toast('Знімок не завантажується. Перевірте інтернет або відкрийте планувальник на своєму сайті');
+const openMap = () => { if ($('dlg').open) $('dlg').close(); trace = null; const g = ensureGeo(), s = store.geo(P.id); refresh(); geoMap.open(g ? { ...s, pts: M.plotPoly(P).map(q => fromPlan(g, q)) } : s); };
 const actions = {
   map: openMap,
   shape: () => { shaping = !shaping; trace = null; setHand(false); if (shaping) fit(); refresh(); },
@@ -315,6 +330,10 @@ const actions = {
   sel: id => select(id),
   addSec: () => { const b = get(); let s; edit(() => { s = M.addSection(P, b); if (s && !M.wholeSection(P, b)) sel = s.id; }); s ? select(sel) : toast('Вільного місця немає: поділіть або зменште секцію'); },
   tab: id => { tab = id; shaping = false; $('panel').scrollTop = 0; refresh(); },
+  photo: () => {
+    const g = ensureGeo(); if (!g) { renderPanel(); $('layers').querySelector('[data-a=photo]').checked = false; openMap(); return toast('Обведіть ділянку на мапі, і знімок стане під план'); }
+    if (!P.plot.geo?.show) photo.reset(); edit(() => { P.plot.geo = { ...g, show: !P.plot.geo?.show }; });
+  },
   hide: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.hide = !l.hide; if (sel && layerOf(get()).hide) sel = null; }),
   lock: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.lock = !l.lock; }),
   dripAll: () => { edit(() => P.sections.forEach(s => { if (s.seasonId === P.activeSeasonId && !s.drip) s.drip = { ...M.DRIP }; })); toast('Крапельний полив увімкнено на всіх грядках'); },
@@ -372,7 +391,7 @@ const pickr = (k, t, set, cur) => `<label class="f">${t}<select id="f-${k}" data
 const table = (h, rows) => `<table><tr>${h.map(t => `<th>${t}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
 const m2 = v => `${nf(v, 1)} м²`;
 const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', UNLOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7-2"/>';
-const layersHTML = () => Object.entries(LAYERS).map(([k, n]) => { const l = P.layers[k] || {}; return `<div class="lay"><label><input type="checkbox" data-a="hide" data-id="${k}" ${l.hide ? '' : 'checked'}><i style="background:${LAYER_COLOR[k]}"></i>${n}</label><button data-a="lock" data-id="${k}" aria-pressed="${!!l.lock}" aria-label="Закріпити шар ${n}" title="${l.lock ? 'Відкріпити' : 'Закріпити, щоб не зсунути'}">${svg(l.lock ? LOCK : UNLOCK)}</button></div>`; }).join('');
+const layersHTML = () => `<div class="lay"><label><input type="checkbox" data-a="photo" ${P.plot.geo?.show ? 'checked' : ''}><i style="background:#5d7a48"></i>Знімок</label></div>` + Object.entries(LAYERS).map(([k, n]) => { const l = P.layers[k] || {}; return `<div class="lay"><label><input type="checkbox" data-a="hide" data-id="${k}" ${l.hide ? '' : 'checked'}><i style="background:${LAYER_COLOR[k]}"></i>${n}</label><button data-a="lock" data-id="${k}" aria-pressed="${!!l.lock}" aria-label="Закріпити шар ${n}" title="${l.lock ? 'Відкріпити' : 'Закріпити, щоб не зсунути'}">${svg(l.lock ? LOCK : UNLOCK)}</button></div>`; }).join('');
 const colorOf = o => o.type === 'building' ? BUILDINGS[o.kind].color : o.material ? MATERIALS[o.material].color : LAYER_COLOR[TYPES[o.type].layer];
 const sizeOf = o => o.type === 'pipe' ? `${nf(lineLength(o.points))} м` : M.isRound(o) ? `⌀ ${nf(o.w)} м` : `${nf(o.w)} × ${nf(o.h)} м`;
 const tabs = () => `<div class="tabs">${[['plan', 'Ділянка'], ['water', 'Полив'], ['mow', 'Покос']].map(([k, t]) => `<button data-a="tab" data-id="${k}" aria-pressed="${tab === k}">${t}</button>`).join('')}</div>`;
@@ -431,7 +450,7 @@ function panelHTML() {
     const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline;
     return `<div data-view="home">${tabs()}<h2>Ділянка ${own ? `${nf(a / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`}</h2><p class="dim">${nf(a, own ? 0 : 2)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
     <div class="row">${num('pw', own ? 'Найбільша ширина' : 'Ширина', P.plot.w)}${num('ph', own ? 'Найбільша довжина' : 'Довжина', P.plot.h)}${num('north', 'Північ від верху', P.plot.north, '°')}</div>
-    <div class="acts">${btn('map', 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}
+    <div class="acts">${btn('map', P.plot.geo ? 'Змінити на мапі' : 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}
     <div class="row"><label class="f">Сезон<select id="f-season" data-k="season">${P.seasons.map(s => `<option value="${s.id}" ${s.id === P.activeSeasonId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><div class="f">&nbsp;${btn('season', 'Новий сезон')}</div></div>
     ${big(t.holes, t.plants)}${warnBox()}${t.crops.length ? '<h3>Культури</h3>' + crops(t) : ''}
     <h3>На плані</h3><div class="list">${P.objects.filter(k => !k.parentId).map(k => item(k.id, colorOf(k), k.name, sizeOf(k), 1)).join('') || '<p class="dim">Поки порожньо. Додайте перший об’єкт із панелі «Об’єкти».</p>'}</div>
