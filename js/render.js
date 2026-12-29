@@ -1,9 +1,9 @@
 // Малювання плану. Одна секція = один шлях на canvas, лише видимі ряди й лунки.
 import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
-import { plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
+import { isRound, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
-import { MATERIALS, BUILDINGS } from './catalog.js';
+import { MATERIALS, BUILDINGS, fruitByName } from './catalog.js';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
 export const nf = (v, d = 2) => v.toLocaleString('uk-UA', { maximumFractionDigits: d });
@@ -35,7 +35,7 @@ export function corners(p, v) {
   l.forEach((a, i) => { const b = l[(i + 1) % l.length]; if (dist(a, b) * v.s > 60) out.push({ ...at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), i: i + 1, mid: true }); });
   return out;
 }
-export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false }) {
+export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null }) {
   const on = k => !p.layers[k]?.hide;
   const X = x => (x - v.x) * v.s, Y = y => (y - v.y) * v.s;
   const box = r => [X(r.x), Y(r.y), r.w * v.s, r.h * v.s];
@@ -156,6 +156,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     }
     if (!secs.length && w > width(o.name, 13) + 8 && h > 18) text(o.name, x + w / 2, y + h / 2, 13, '#fff');
   }
+  const tagged = [];
   if (on('garden')) for (const o of p.objects) if ((o.type === 'tree' || o.type === 'bush') && seen(R.get(o.id))) {
     const r = R.get(o.id), q = r.w / 2 * v.s, x = X(r.x) + q, y = Y(r.y) + q;
     const c = q * .67; // зовнішнє кільце: діаметр крони; усередині листя зі спіральними прожилками
@@ -164,7 +165,12 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.strokeStyle = '#5f9157'; ctx.beginPath();
     for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; ctx.moveTo(x, y); ctx.quadraticCurveTo(x + Math.cos(a) * c * .75, y + Math.sin(a) * c * .75, x + Math.cos(a + .95) * c, y + Math.sin(a + .95) * c); }
     ctx.stroke(); ctx.fillStyle = '#6b5a3c'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, q * .06), 0, 7); ctx.fill();
-    if (v.s > 11) pills.push(() => tag(o.name, x, y + q + 10));
+    const berry = o.type === 'bush' && q > 5 && fruitByName(o.name)?.color;
+    if (berry) { ctx.fillStyle = berry; ctx.beginPath(); for (let i = 0; i < 5; i++) { const a = i * 1.257 + .5, bx = x + Math.cos(a) * c * .62, by = y + Math.sin(a) * c * .62, br = Math.min(4, Math.max(1.4, q * .13)); ctx.moveTo(bx + br, by); ctx.arc(bx, by, br, 0, 7); } ctx.fill(); }
+    if (v.s > 11) { // у густій посадці підписи не накладаються
+      const w = width(o.name, 13) / 2 + 8, t = [x - w, x + w, y + q, y + q + 21];
+      if (!tagged.some(k => t[0] < k[1] && k[0] < t[1] && t[2] < k[3] && k[2] < t[3])) { tagged.push(t); pills.push(() => tag(o.name, x, y + q + 10)); }
+    }
   }
   if (wat) {
     const poly = pts => { ctx.beginPath(); pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); };
@@ -205,6 +211,16 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     ctx.fillStyle = C.ui; for (const q of pts) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), 5.5, 0, 7); ctx.fill(); ctx.stroke(); }
     if (pts.length > 1) for (const [a, b] of trace.ruler ? segments(pts) : [pts.slice(-2)]) if (!trace.ruler || dist(a, b) * v.s > 30) { text(`${nf(Math.hypot(a[0] - b[0], a[1] - b[1]))} м`, X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2) - 14, 14, C.accent, { halo: C.ui, w: 700 }); }
   }
+  if (multi.length) {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5;
+    for (const id of multi) {
+      const r = R.get(id); if (!r) continue; const [x, y, w, h] = box(r), o = p.objects.find(k => k.id === id); a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x + w); d = Math.max(d, y + h);
+      ctx.beginPath(); if (o.points) o.points.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); else if (isRound(o)) ctx.arc(x + w / 2, y + h / 2, w / 2 + 2, 0, 7); else ctx.rect(x - 1, y - 1, w + 2, h + 2); ctx.stroke();
+    }
+    if (multi.length > 1) { ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.strokeRect(a - 7, b - 7, c - a + 14, d - b + 14); ctx.setLineDash([]); }
+  }
+  if (band) { const [x, y, w, h] = box(band); ctx.fillStyle = '#2767491f'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]); if (w > 40) text(`${nf(band.w, 1)} × ${nf(band.h, 1)} м`, x + w / 2, y + h + 13, 13, C.accent, { halo: C.ui, w: 700 }); }
+  if (ghost) { ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.fillStyle = '#27674930'; ctx.beginPath(); ctx.arc(X(ghost.x), Y(ghost.y), ghost.d / 2 * v.s, 0, 7); ctx.fill(); ctx.stroke(); }
   if (shaping) for (const k of corners(p, v)) {
     ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
     if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }

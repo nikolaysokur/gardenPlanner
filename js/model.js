@@ -186,7 +186,7 @@ export function removeItem(p, id) {
 }
 export function duplicate(p, o) {
   const copy = (src, patch) => {
-    const n = { ...src, id: uid(), name: freeName(p, src.name.replace(/ \d+$/, '') || TYPES[src.type].name), ...patch };
+    const n = { ...src, id: uid(), name: src.type === 'tree' || src.type === 'bush' ? src.name : freeName(p, src.name.replace(/ \d+$/, '') || TYPES[src.type].name), ...patch };
     if (n.points) n.points = n.points.map(([x, y]) => [round(x + 0.5), round(y + 0.5)]);
     p.objects.push(n);
     p.sections.filter(s => s.bedId === src.id).forEach(s => p.sections.push({ ...structuredClone(s), id: uid(), bedId: n.id }));
@@ -198,6 +198,40 @@ export function duplicate(p, o) {
   reparent(p, n);
   return n;
 }
+/** Без вкладених: те, що лежить у вибраній теплиці, рухається разом із нею. */
+export const topIds = (p, ids) => { const l = [...new Set(ids)].filter(i => p.objects.some(o => o.id === i)); return l.filter(i => !l.includes(byId(p, i).parentId)); };
+export function boundsOf(p, ids) {
+  const a = ids.map(i => absRect(p, byId(p, i))), x = Math.min(...a.map(r => r.x)), y = Math.min(...a.map(r => r.y));
+  return { x, y, w: Math.max(...a.map(r => r.x + r.w)) - x, h: Math.max(...a.map(r => r.y + r.h)) - y };
+}
+export function moveGroup(p, ids, dx, dy) { for (const i of ids) { const o = byId(p, i), r = absRect(p, o); setRect(p, o, { ...r, x: r.x + dx, y: r.y + dy }); } }
+/** Копії групи поруч: праворуч, якщо там ще ділянка, інакше знизу або з малим зсувом. Повертає id копій. */
+export function duplicateGroup(p, ids) {
+  const b = boundsOf(p, ids), fits = (x, y) => x + b.w <= p.plot.w + 1e-6 && y + b.h <= p.plot.h + 1e-6;
+  const [dx, dy] = fits(b.x + b.w + .5, b.y) ? [round(b.w + .5), 0] : fits(b.x, b.y + b.h + .5) ? [0, round(b.h + .5)] : [.5, .5];
+  return ids.map(i => { const o = byId(p, i), r = absRect(p, o), n = duplicate(p, o); setRect(p, n, { ...r, x: r.x + dx, y: r.y + dy }); reparent(p, n); return n.id; });
+}
+/**
+ * Місця для дерев чи кущів у прямокутнику a: ряди вздовж довгої сторони, по центру.
+ * Зайняті місця (споруди, грядки, доріжки, інші крони) і все поза ділянкою пропускаються.
+ */
+export function plantSpots(p, a, { row, step, d, edge, stagger }) {
+  const wide = a.w >= a.h, L = (wide ? a.w : a.h) - 2 * edge, T = (wide ? a.h : a.w) - 2 * edge, out = { spots: [], skipped: 0 };
+  if (L < -1e-9 || T < -1e-9 || !(row > 0 && step > 0)) return out;
+  const n = Math.floor(L / step + 1e-6) + 1, m = Math.floor(T / row + 1e-6) + 1; if (n * m > 2000) return { ...out, many: true };
+  const u0 = edge + (L - (n - 1) * step) / 2, v0 = edge + (T - (m - 1) * row) / 2, R = d / 2;
+  const near = (r, x, y) => Math.hypot(x - Math.max(r.x, Math.min(x, r.x + r.w)), y - Math.max(r.y, Math.min(y, r.y + r.h)));
+  const busy = p.objects.filter(o => ['bed', 'greenhouse', 'building', 'tank', 'path', 'tree', 'bush'].includes(o.type)).map(o => ({ o, r: absRect(p, o) }));
+  for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+    const u = u0 + i * step + (stagger && j % 2 ? step / 2 : 0), v = v0 + j * row; if (u > edge + L + 1e-6) continue;
+    const x = round(a.x + (wide ? u : v), 2), y = round(a.y + (wide ? v : u), 2);
+    const free = onPlot(p, { type: 'tree' }, { x: x - R, y: y - R, w: d, h: d }) && !busy.some(({ o, r }) =>
+      o.type === 'path' ? near(r, x, y) < .3 : o.type === 'tree' || o.type === 'bush' ? Math.hypot(x - r.x - r.w / 2, y - r.y - r.h / 2) < R + r.w / 2 - .05 : near(r, x, y) < R - .01);
+    free ? out.spots.push([x, y]) : out.skipped++;
+  }
+  return out;
+}
+export const addPlant = (p, { type, name, d }, [x, y]) => addObject(p, type, { x: x - d / 2, y: y - d / 2, w: d, h: d }, name);
 export function addSeason(p, year, copyFrom) {
   const s = { id: uid(), year, name: String(year) };
   p.seasons.push(s);
@@ -271,6 +305,7 @@ export function warnings(p) {
   const builds = p.objects.filter(o => o.type === 'building'), plants = p.objects.filter(o => ['tree', 'bush'].includes(o.type));
   pairs(builds, cross); for (const b of builds) for (const o of [...beds, ...houses]) cross(o, b);
   pairs(plants, (a, b) => {
+    if (a.type === 'bush' && b.type === 'bush' && a.name === b.name) return; // кущі одного ряду змикаються навмисно
     const A = R.get(a.id), B = R.get(b.id), gap = Math.hypot(A.x + A.w / 2 - B.x - B.w / 2, A.y + A.h / 2 - B.y - B.h / 2) - A.w / 2 - B.w / 2;
     if (gap < -0.01) out.push({ id: a.id, text: `${a.name} і ${b.name}: крони перекриваються на ${round(-gap, 1).toLocaleString('uk-UA')} м` });
   });

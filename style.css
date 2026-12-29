@@ -92,7 +92,7 @@ dialog::backdrop{background:#0008}
 .sides{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:4px}.sides .f{font-size:13px}.sides .f input:not([type=color]){padding:0 6px}
 .narrow{display:none}
 @media(max-width:940px) and (min-width:761px){main{grid-template-columns:172px minmax(0,1fr) 262px}main.noleft{grid-template-columns:minmax(0,1fr) 262px}#left{padding:16px 10px}#palette button{padding:0 6px}.bar{gap:7px;padding-inline:8px}}
-@media(max-width:860px){#pick span{display:none}}
+@media(max-width:860px) and (min-width:761px){#pick span{display:none}.bar{gap:5px;padding-inline:7px}.bar button{padding:0 6px}.bar select{padding:0 2px;font-size:15px}.tick{gap:3px;font-size:14px}}
 @media(max-width:760px){
 body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
 #left{border:0;border-bottom:1px solid var(--line);padding:4px 8px;overflow:visible}#left h3,.wide{display:none!important}.narrow{display:block}
@@ -101,7 +101,7 @@ body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
 main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 46%}
 main.shut{grid-template-rows:auto minmax(0,1fr) 44px}main.shut #panel{display:none}
 aside{border:0;border-top:1px solid var(--line)}#panel{padding:4px 16px calc(20px + env(safe-area-inset-bottom,0px))}
-.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button:not(#ruler),.bar .tick:first-of-type,#chip,#fold{display:none}.bar #ruler{border:0;border-radius:0;border-right:1px solid var(--line);padding:0 10px 0 0}#mapdlg{padding:14px}#mapq{min-width:0}.bar #ruler[aria-pressed=true]{background:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
+.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button:not(#ruler,#frame),.bar .tick:first-of-type,#chip,#fold{display:none}.bar #ruler,.bar #frame{border:0;border-radius:0;border-right:1px solid var(--line);padding:0 10px 0 0}#mapdlg{padding:14px}#mapq{min-width:0}.bar :is(#ruler,#frame)[aria-pressed=true]{background:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
 #toast{bottom:68px}
 #grip{border:0;display:flex;align-items:center;justify-content:center;gap:10px;background:none;border-radius:0;flex:none}
 #grip span{width:36px;height:4px;border-radius:2px;background:var(--dim)}#grip b{font-size:14px;font-weight:500;color:var(--dim)}

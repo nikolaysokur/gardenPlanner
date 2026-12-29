@@ -82,3 +82,18 @@ test('необроблена земля: окрема площа без гряд
   const p = M.createProject({ w: 20, h: 10 }); p.plot.base = 'lawn'; M.addObject(p, 'cover', { x: 0, y: 0, w: 10, h: 10 }, undefined, { material: 'wild' }); M.addObject(p, 'bed', { x: 1, y: 1, w: 2, h: 5 });
   const s = M.surfaces(p); assert.equal(s.wild, 90); assert.equal(s.total, 100); assert.equal(M.parseProject(JSON.stringify(p)).objects[0].material, 'wild');
 });
+
+test('засадження площі: кількість, зайняті місця, шаховий порядок, межі', () => {
+  const p = M.createProject({ w: 30, h: 30 }), o = { row: 4, step: 3, d: 2, edge: 1 }, a = { x: 0, y: 0, w: 20, h: 10 };
+  const s = M.plantSpots(p, a, o).spots; assert.equal(s.length, 7 * 3); assert.deepEqual(s[0], [1, 1]); // 18/3+1 у ряді, 8/4+1 рядів
+  assert.equal(M.plantSpots(p, a, { ...o, stagger: true }).spots.length, 7 + 6 + 7);
+  M.addObject(p, 'building', { x: 0, y: 0, w: 3, h: 3 }); let r = M.plantSpots(p, a, o); assert.deepEqual([r.spots.length, r.skipped], [20, 1]);
+  assert.equal(M.plantSpots(p, { x: 25, y: 0, w: 20, h: 2 }, o).spots.every(q => q[0] <= 29), true); assert.equal(M.plantSpots(p, { x: 0, y: 0, w: 1, h: 1 }, o).spots.length, 0);
+  r.spots.forEach(q => M.addPlant(p, { type: 'tree', name: 'Вишня', d: 2 }, q)); assert.equal(M.plantSpots(p, a, o).spots.length, 0); assert.equal(M.warnings(p).length, 0);
+});
+test('група: рух, копії, вкладене в теплицю не рухається двічі', () => {
+  const p = M.createProject({ w: 30, h: 30 }), g = M.addObject(p, 'greenhouse', { x: 1, y: 1, w: 4, h: 6 }), b = M.addObject(p, 'bed', { x: 2, y: 2, w: 1, h: 3 }), t = M.addPlant(p, { type: 'tree', name: 'Слива', d: 2 }, [10, 3]);
+  assert.equal(b.parentId, g.id); const ids = M.topIds(p, [g.id, b.id, t.id]); assert.deepEqual(ids, [g.id, t.id]);
+  M.moveGroup(p, ids, 1, 2); assert.deepEqual([M.absRect(p, b).x, M.absRect(p, b).y, t.x, t.y], [3, 4, 10, 4]);
+  const c = M.duplicateGroup(p, ids); assert.equal(p.objects.length, 6); const A = M.boundsOf(p, ids), B = M.boundsOf(p, c); assert.deepEqual([B.w, B.h, B.x - A.x], [A.w, A.h, A.w + .5]); assert.equal(M.byId(p, c[1]).name, 'Слива');
+});

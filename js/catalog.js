@@ -4,6 +4,7 @@ export const SOURCES = {
   MU: { name: 'University of Missouri Extension, G6201', url: 'https://extension.missouri.edu/publications/g6201/2' },
   USUg: { name: 'Utah State University Extension, Garlic', url: 'https://extension.usu.edu/yardandgarden/research/garlic-in-the-garden' },
   USUs: { name: 'Utah State University Extension, Strawberries', url: 'https://extension.usu.edu/yardandgarden/research/strawberries-in-the-garden' },
+  KSU: { name: 'Kansas State University, MF352 (сад і ягідники)', url: 'https://bookstore.ksre.ksu.edu/pubs/mf352.pdf' },
   RU: { name: 'Rutgers Cooperative Extension, FS129', url: 'https://extension.rutgers.edu/fs129' },
 };
 const c = (id, name, color, row, hole, src = 'MU', note = '') =>
@@ -32,6 +33,8 @@ export const CROPS = [
   c('spinach', 'Шпинат', '#2f8f4e', 0.45, 0.08),
   c('parsley', 'Петрушка', '#58b368', 0.4, 0.15, 'RU'),
   c('strawberry', 'Полуниця', '#e2304a', 0.3, 0.3, 'USUs', 'загущена посадка без вусів'),
+  c('raspberry', 'Малина', '#c8324f', 1.8, 0.75, 'KSU', 'червона'),
+  c('blackberry', 'Ожина', '#54407a', 2.1, 0.9, 'KSU', 'пряморосла'),
   { id: 'custom', name: 'Інша культура', color: '#5b8fd0', rowSpacing: 0.5, holeSpacing: 0.3, margin: 0.25, src: null, note: '' },
 ];
 export const cropById = id => CROPS.find(k => k.id === id) || CROPS[CROPS.length - 1];
@@ -52,7 +55,8 @@ export const TYPES = {
   sprinkler: { name: 'Дощувач', layer: 'water', w: 6, h: 6, round: true, inHouse: true },
 };
 /** Кнопки, що додають покриття з готовим матеріалом. */
-export const PRESETS = { wild: { name: 'Необроблена', type: 'cover', after: 'cover' } };
+export const PRESETS = { wild: { name: 'Необроблена', type: 'cover', after: 'cover' },
+  raspberry: { name: 'Малина', type: 'bush', after: 'bush', stamp: true }, blackberry: { name: 'Ожина', type: 'bush', after: 'bush', stamp: true } };
 /** Знизу догори. */
 export const LAYERS = { covers: 'Покриття', paths: 'Доріжки', builds: 'Споруди', beds: 'Грядки', garden: 'Сад', water: 'Полив', notes: 'Виноски' };
 export const LAYER_COLOR = { covers: '#a6c98c', paths: '#c8ba9b', builds: '#84bcc1', beds: '#b18c63', garden: '#4f9461', water: '#6da7c4', notes: '#c8ac5e' };
@@ -65,6 +69,15 @@ export const MATERIALS = {
 };
 export const BUILDINGS = { house: { name: 'Будинок', color: '#b5695a' }, shed: { name: 'Сарай', color: '#94785c' }, garage: { name: 'Гараж', color: '#8b919b' },
   kitchen: { name: 'Літня кухня', color: '#c08a56' }, coop: { name: 'Курник', color: '#b89b4f' }, compost: { name: 'Компост', color: '#6f6043' }, terrace: { name: 'Альтанка', color: '#a9805a' }, other: { name: 'Інша споруда', color: '#8a8f86' } };
-export const PLANTS = ['Яблуня', 'Груша', 'Вишня', 'Черешня', 'Слива', 'Персик', 'Абрикос', 'Горіх', 'Виноград', 'Малина', 'Смородина', 'Аґрус', 'Лохина', 'Ожина'];
+/** Сад: метри між рядами, у ряді та діаметр крони (крона вибрана умовно, щоб сусіди не змикалися). */
+const f = (name, type, row, step, d, note = '', color = '', src = 'KSU') => ({ name, type, row, step, d, note, color, src });
+export const FRUIT = [
+  f('Яблуня', 'tree', 6, 4.5, 3.5, 'напівкарликова'), f('Груша', 'tree', 4.5, 4.5, 3.5, 'карликова'), f('Вишня', 'tree', 4.5, 4.5, 3.5, 'карликова'), f('Черешня', 'tree', 7.5, 7.5, 5),
+  f('Слива', 'tree', 4.5, 4.5, 3.5, 'карликова'), f('Персик', 'tree', 6, 6, 4.5), f('Абрикос', 'tree', 7.5, 7.5, 5), f('Горіх', 'tree', 10, 10, 8, '', '', null),
+  f('Виноград', 'bush', 2.4, 2.4, 1.5, '', '#6b4a8f'), f('Малина', 'bush', 1.8, 0.75, 0.7, 'червона', '#c8324f'), f('Ожина', 'bush', 2.1, 0.9, 0.8, 'пряморосла', '#3d2f5c'),
+  f('Смородина', 'bush', 1.5, 1.5, 1.2, '', '#8f2438'), f('Аґрус', 'bush', 1.8, 1.5, 1.2, '', '#a9b84a'), f('Лохина', 'bush', 3, 1.2, 1.1, 'високоросла', '#4a5fa5'),
+];
+export const PLANTS = FRUIT.map(k => k.name);
+export const fruitByName = n => FRUIT.find(k => n.startsWith(k.name));
 export const TANKS = { cube: { name: 'Єврокуб, прямокутний' }, round: { name: 'Кругла бочка' } };
 export const PIPES = [16, 20, 25, 32, 40, 50];
