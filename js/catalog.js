@@ -56,7 +56,8 @@ export const TYPES = {
   part: { name: 'Арматура', layer: 'water', w: 0.3, h: 0.3, round: true, inHouse: true, hidden: true },
 };
 /** Кнопки, що додають покриття з готовим матеріалом. */
-export const PRESETS = { wild: { name: 'Необроблена', type: 'cover', after: 'cover' },
+export const PRESETS = { outtree: { name: 'Дерево за межею', type: 'tree', d: 5, after: 'building', stamp: true }, outbuild: { name: 'Споруда за межею', type: 'building', after: 'building' },
+  wild: { name: 'Необроблена', type: 'cover', after: 'cover' },
   raspberry: { name: 'Малина', type: 'bush', after: 'bush', stamp: true }, blackberry: { name: 'Ожина', type: 'bush', after: 'bush', stamp: true } };
 /** Знизу догори. */
 export const LAYERS = { covers: 'Покриття', paths: 'Доріжки', builds: 'Споруди', beds: 'Грядки', garden: 'Сад', water: 'Полив', notes: 'Виноски' };

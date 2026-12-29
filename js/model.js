@@ -17,7 +17,7 @@ export function createProject({ name = 'Мій город', w = 20, h = 30, year
   const s = { id: uid(), year, name: String(year) };
   return { app: 'garden-planner', schemaVersion: SCHEMA, id: uid(), name, plot: { w, h, base: 'soil', north: 0 },
     layers: {}, water: { ...WATER }, mower: 0.4,
-    objects: [], sections: [], seasons: [s], activeSeasonId: s.id };
+    varieties: [], objects: [], sections: [], seasons: [s], activeSeasonId: s.id };
 }
 /** Контур ділянки: власні кути або прямокутник w × h. */
 export const plotPoly = p => p.plot.outline || rectPoly(0, 0, p.plot.w, p.plot.h);
@@ -48,6 +48,11 @@ export function onPlot(p, o, r = absRect(p, o)) {
   if (o?.points) return segments(o.points).every(([a, b]) => { const n = Math.ceil(dist(a, b) / .25) || 1; for (let i = 0; i <= n; i++) if (!inPoly([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n], poly, .01)) return false; return true; });
   const R = r.w / 2, own = o && isRound(o) ? Array.from({ length: 32 }, (_, i) => [r.x + R + R * Math.cos(i * Math.PI / 16), r.y + R + R * Math.sin(i * Math.PI / 16)]) : rectPoly(r.x, r.y, r.w, r.h);
   const a = area(own); return commonArea(poly, own) >= a - Math.max(1e-3, a * 1e-3);
+}
+/** Сусідні дерева, кущі й споруди: центр поза ділянкою. Вони лише дають тінь. */
+export function outside(p, o) {
+  if (!['tree', 'bush', 'building'].includes(o.type)) return false;
+  const r = absRect(p, o), x = r.x + r.w / 2, y = r.y + r.h / 2; return !inPoly([x, y], plotPoly(p), .01);
 }
 export const isRound = o => !!TYPES[o.type]?.round && o.shape !== 'cube';
 export const byId = (p, id) => p.objects.find(o => o.id === id) || p.sections.find(s => s.id === id) || null;
@@ -296,7 +301,7 @@ export function stats(p, bedFilter = () => true) {
 export function warnings(p) {
   const out = [], R = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
   const beds = p.objects.filter(o => o.type === 'bed'), houses = p.objects.filter(o => o.type === 'greenhouse');
-  for (const o of p.objects) if (!onPlot(p, o, R.get(o.id))) out.push({ id: o.id, text: `${o.name}: виходить за межі ділянки` });
+  for (const o of p.objects) if (!outside(p, o) && !onPlot(p, o, R.get(o.id))) out.push({ id: o.id, text: `${o.name}: виходить за межі ділянки` });
   const pairs = (list, f) => list.forEach((a, i) => list.slice(i + 1).forEach(b => f(a, b)));
   const cross = (a, b) => { if (overlapArea(R.get(a.id), R.get(b.id))) out.push({ id: a.id, text: `${a.name} накладається на «${b.name}»` }); };
   pairs(beds, cross); pairs(houses, cross);
@@ -350,6 +355,7 @@ export function parseProject(input) {
   }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');
+  const tall = (o, n) => { if (o.height !== undefined) n.height = num(o.height, 0, 100, 'висота'); return n; };
   const objects = arr(d.objects, "немає об'єктів").map(o => {
     if (!Object.hasOwn(TYPES, o?.type)) bad("невідомий тип об'єкта");
     const n = { id: id(o.id), type: o.type, parentId: o.parentId ?? null, name: str(o.name, 'Без назви') }, w = `розміри «${n.name}»`;
@@ -359,6 +365,7 @@ export function parseProject(input) {
       return { ...n, kind, pn: ['6', '10', '16'].includes(o.pn) ? o.pn : '6', d: K.sizes.includes(o.d) ? o.d : K.d, ...(e ? { step: num(o.step ?? e.step, .05, 10, w), flow: num(o.flow ?? e.flow, 0, 1000, w) } : {}), points: pts.map(q => arr(q, w).slice(0, 2)).map(q => [num(q[0], -1e4, 1e4, w), num(q[1], -1e4, 1e4, w)]) };
     }
     Object.assign(n, rect(o, w));
+    tall(o, n);
     if (o.type === 'cover' || o.type === 'path') n.material = one(o.material, MATERIALS, 'lawn');
     if (o.type === 'building') n.kind = one(o.kind, BUILDINGS, 'other');
     if (o.type === 'tree' || o.type === 'bush') n.variety = str(o.variety);
@@ -377,7 +384,7 @@ export function parseProject(input) {
     if (!beds.has(s?.bedId) || !sIds.has(s.seasonId)) bad('секція без грядки або сезону');
     const n = num(s.plantsPerHole, 1, 100, 'рослин у лунці');
     if (!Number.isInteger(n)) bad('рослин у лунці');
-    return { id: id(s.id), bedId: s.bedId, seasonId: s.seasonId, ...rect(s, 'розміри секції'),
+    return { ...tall(s, {}), id: id(s.id), bedId: s.bedId, seasonId: s.seasonId, ...rect(s, 'розміри секції'),
       cropId: CROPS.some(c => c.id === s.cropId) ? s.cropId : 'custom', customName: str(s.customName), variety: str(s.variety),
       rowSpacing: num(s.rowSpacing, MIN_SPACING, 100, 'крок рядів'), holeSpacing: num(s.holeSpacing, MIN_SPACING, 100, 'крок лунок'),
       margins: (d.schemaVersion === 1 ? same(s.margin) : arr(s.margins, 'відступи').length === 4 ? s.margins : bad('відступи')).map(m => num(m, 0, 100, 'відступ')),
@@ -386,10 +393,12 @@ export function parseProject(input) {
       plantsPerHole: n, direction: num(s.direction ?? 0, -360, 360, 'напрямок рядів'), centered: !!s.centered,
       offsetRow: num(s.offsetRow ?? 0, -100, 100, 'зсув рядів'), offsetHole: num(s.offsetHole ?? 0, -100, 100, 'зсув лунок') };
   });
+  const opt = (v, hi, w) => v === null || v === undefined ? null : num(v, 0, hi, w);
+  const varieties = (Array.isArray(d.varieties) ? d.varieties : []).slice(0, 2000).filter(v => v && typeof v.crop === 'string' && str(v.name).trim()).map(v => ({ crop: str(v.crop), name: str(v.name).trim(), kg: opt(v.kg, 1e4, 'урожайність сорту'), height: opt(v.height, 100, 'висота сорту'), row: opt(v.row, 100, 'відстань сорту'), hole: opt(v.hole, 100, 'відстань сорту'), note: str(v.note) }));
   const L = obj(d.layers), W = { ...WATER, ...obj(d.water) };
   const layers = Object.fromEntries(Object.keys(LAYERS).filter(k => L[k]).map(k => [k, { hide: !!L[k].hide, lock: !!L[k].lock }]));
   const water = { supply: W.supply === null ? null : num(W.supply, 1, 1e6, 'подача води'), minutes: num(W.minutes, 1, 1440, 'тривалість поливу'), reserve: num(W.reserve, 0, 100, 'запас'), headerD: PIPES.includes(W.headerD) ? W.headerD : 20 };
-  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), objects, sections, seasons,
+  return { app: 'garden-planner', schemaVersion: SCHEMA, id: id(d.id), name: str(d.name, 'Без назви'), plot, layers, water, mower: num(d.mower ?? 0.4, 0.1, 5, 'ширина косарки'), varieties, objects, sections, seasons,
     activeSeasonId: sIds.has(d.activeSeasonId) ? d.activeSeasonId : seasons[0].id };
 }
 

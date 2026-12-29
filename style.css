@@ -34,6 +34,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;outlin
 .zoom{right:12px;bottom:12px;display:grid;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .zoom button{border:0;border-radius:0;background:var(--ui);width:38px;min-height:38px;padding:0;display:grid;place-items:center;font-size:20px}
 .zoom button+button{border-top:1px solid var(--line)}
+#sunbar{position:absolute;left:28px;right:66px;bottom:12px;max-width:470px;z-index:1;background:var(--ui);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 4px 14px #0002}#sunbar[hidden]{display:none}#sunbar:not([hidden])~#toast{bottom:160px}#sunbar div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}#sunbar b{font-size:20px;min-width:56px;font-variant-numeric:tabular-nums}#sunbar select,#sund{height:40px;border:1px solid var(--line);border-radius:8px;background:var(--field);padding:0 6px;font-size:16px}#sund{width:58px}#sunrun{margin-left:auto}#sunx{border:0;padding:0 8px;font-size:20px}#sunt{width:100%;height:32px;accent-color:#e59a1c;margin:4px 0 0}#suninfo{font-size:14px;color:var(--dim)}#sun[aria-pressed=true]{background:#fdf1da;color:#a9680a}
 #toast{pointer-events:none;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--ui);border-radius:8px;padding:10px 16px;width:max-content;max-width:calc(100% - 24px)}
 aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--ui)}
 #panel{overflow:auto;padding:20px 16px;flex:1;overscroll-behavior:contain}
@@ -98,7 +99,7 @@ dialog::backdrop{background:#0008}
 body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
 #left{border:0;border-bottom:1px solid var(--line);padding:4px 8px;overflow:visible}#left h3,.wide{display:none!important}#left{display:flex;gap:4px;align-items:center}#modes{margin:0;padding:0;background:none;flex:none}#modes button{min-height:44px;background:var(--mint);color:var(--accent);padding:0 12px}#modes button[aria-pressed=true]{display:none}#palette h4{display:none}#palette{flex:1}.narrow{display:block}
 #palette{display:flex;overflow-x:auto;scrollbar-width:none}#palette button{flex:none;min-height:44px;gap:6px;padding:0 9px}
-.f input:not([type=color]),.f select,textarea{font-size:16px;height:44px}.lay,.lay label{min-height:42px}.zoom{bottom:auto;top:58px}#north{top:6px}.long{display:none}h1{white-space:nowrap}
+.f input:not([type=color]),.f select,textarea{font-size:16px;height:44px}.lay,.lay label{min-height:42px}.zoom{bottom:auto;top:52px}#sunbar{left:8px;right:8px;bottom:62px;padding:6px 10px}#sunbar div{flex-wrap:nowrap}#sunbar b{min-width:48px;font-size:18px}#sunrun{padding:0 10px;font-size:14px}#suninfo{font-size:13px}#north{top:6px}.long{display:none}h1{white-space:nowrap}
 main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 46%}
 main.shut{grid-template-rows:auto minmax(0,1fr) 44px}main.shut #panel{display:none}
 aside{border:0;border-top:1px solid var(--line)}#panel{padding:4px 16px calc(20px + env(safe-area-inset-bottom,0px))}

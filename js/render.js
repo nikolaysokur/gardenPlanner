@@ -3,6 +3,7 @@ import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments
 import { isRound, plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { drawPhoto } from './photo.js';
+import { shadows, sunDir } from './sun.js';
 import { MATERIALS, BUILDINGS, fruitByName, PARTS, PIPE_KINDS } from './catalog.js';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
@@ -35,7 +36,24 @@ export function corners(p, v) {
   l.forEach((a, i) => { const b = l[(i + 1) % l.length]; if (dist(a, b) * v.s > 60) out.push({ ...at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), i: i + 1, mid: true }); });
   return out;
 }
-export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null, plumb = false, joint = null }) {
+/** Тіні зливаються в один шар на окремому полотні, щоб накладання не темнішали. */
+let veil = null;
+function shade(ctx, p, sun, { W, H, dpr, v }) {
+  if (sun.alt <= 0) { ctx.fillStyle = '#1c2740'; ctx.globalAlpha = .42; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; return; }
+  veil ||= document.createElement('canvas'); if (veil.width !== ctx.canvas.width || veil.height !== ctx.canvas.height) { veil.width = ctx.canvas.width; veil.height = ctx.canvas.height; }
+  const c = veil.getContext('2d'), k = v.s * dpr, list = shadows(p, sun), lay = (soft, alpha) => {
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, veil.width, veil.height); c.setTransform(k, 0, 0, k, -v.x * k, -v.y * k); c.fillStyle = c.strokeStyle = '#1f2a3a';
+    for (const s of list) if (!!s.soft === soft) {
+      c.beginPath();
+      if (s.poly) { s.poly.forEach((q, i) => c[i ? 'lineTo' : 'moveTo'](q[0], q[1])); c.closePath(); if (s.base) c.rect(s.base.x, s.base.y, s.base.w, s.base.h); c.fill('evenodd'); }
+      else { c.lineWidth = Math.min(.2, s.b * .15); c.moveTo(...s.stem[0]); c.lineTo(...s.stem[1]); c.stroke(); c.beginPath(); c.ellipse(s.at[0], s.at[1], s.a, s.b, s.turn, 0, 7); c.fill(); }
+    }
+    if (!soft) for (const s of list) if (s.solid) c.clearRect(s.base.x, s.base.y, s.base.w, s.base.h); // дахи освітлені
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(veil, 0, 0); ctx.restore();
+  };
+  lay(false, .4); if (list.some(s => s.soft)) lay(true, .12);
+}
+export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false, multi = [], band = null, ghost = null, plumb = false, joint = null, sun = null }) {
   const on = k => !p.layers[k]?.hide;
   const X = x => (x - v.x) * v.s, Y = y => (y - v.y) * v.s;
   const box = r => [X(r.x), Y(r.y), r.w * v.s, r.h * v.s];
@@ -156,6 +174,7 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     }
     if (!secs.length && w > width(o.name, 13) + 8 && h > 18) text(o.name, x + w / 2, y + h / 2, 13, '#fff');
   }
+  if (sun) shade(ctx, p, sun, { W, H, dpr, v });
   const tagged = [];
   if (on('garden')) for (const o of p.objects) if ((o.type === 'tree' || o.type === 'bush') && seen(R.get(o.id))) {
     const r = R.get(o.id), q = r.w / 2 * v.s, x = X(r.x) + q, y = Y(r.y) + q;
@@ -233,6 +252,10 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   }
   if (band) { const [x, y, w, h] = box(band); ctx.fillStyle = '#2767491f'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]); if (w > 40) text(`${nf(band.w, 1)} × ${nf(band.h, 1)} м`, x + w / 2, y + h + 13, 13, C.accent, { halo: C.ui, w: 700 }); }
   if (ghost) { ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.fillStyle = '#27674930'; ctx.beginPath(); ctx.arc(X(ghost.x), Y(ghost.y), ghost.d / 2 * v.s, 0, 7); ctx.fill(); ctx.stroke(); }
+  if (sun && sun.alt > 0) { // сонце на краю плану
+    const [dx, dy] = sunDir(sun.az, p.plot.north), cx = X(plot.w / 2), cy = Y(plot.h / 2), L = Math.min(...[dx > 0 ? (W - 40 - cx) / dx : dx < 0 ? (40 - cx) / dx : Infinity, dy > 0 ? (H - 40 - cy) / dy : dy < 0 ? (72 - cy) / dy : Infinity], Math.hypot(plot.w, plot.h) / 2 * v.s + 26), x = cx + dx * L, y = cy + dy * L;
+    ctx.fillStyle = '#f6b73c'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.stroke(); ctx.fill(); ctx.strokeStyle = '#f6b73c'; ctx.lineWidth = 2.5; ctx.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; ctx.moveTo(x + Math.cos(a) * 16, y + Math.sin(a) * 16); ctx.lineTo(x + Math.cos(a) * 21, y + Math.sin(a) * 21); } ctx.stroke();
+  }
   if (shaping) for (const k of corners(p, v)) {
     ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
     if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }
