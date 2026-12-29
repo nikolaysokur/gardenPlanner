@@ -69,6 +69,18 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weig
 a{color:inherit}
 dialog{border:0;border-radius:14px;background:var(--ui);color:var(--ink);padding:20px;width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto}
 dialog::backdrop{background:#0008}
+#mapdlg{width:min(900px,calc(100vw - 24px));height:calc(100dvh - 24px);max-height:820px}#mapdlg[open]{display:flex;flex-direction:column;gap:10px}
+.maphead{display:flex;align-items:center;justify-content:space-between}.maphead h2{outline:0}.maphead button{border:0;font-size:24px;width:40px;padding:0}
+#mapform{display:flex;gap:8px}#mapq{flex:1;height:42px;border:1px solid var(--line);border-radius:9px;background:var(--field);padding:0 12px;font-size:16px}
+#map{flex:1 0 260px;position:relative;overflow:hidden;border-radius:12px;background:#d8ddd3;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none;isolation:isolate}
+#tiles{position:absolute;inset:0;z-index:0;isolation:isolate}#tiles img{position:absolute;pointer-events:none;max-width:none}
+#over{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;stroke-width:2.5}#over polygon,#over polyline{fill:#ffffff2e;stroke:#fff;stroke-width:3;paint-order:stroke;filter:drop-shadow(0 0 2px #000a)}#over polyline{fill:none}
+#over circle{fill:#fff;stroke:var(--accent);stroke-width:3}#over .mid{fill:var(--accent);stroke:#fff;stroke-width:2}#over text{fill:#fff;stroke:#0009;stroke-width:4;paint-order:stroke;font-size:14px;font-weight:700;text-anchor:middle}
+#map .zoom{z-index:2;top:auto;bottom:44px}#map small{position:absolute;left:0;right:0;bottom:0;z-index:2;background:#fffd;font-size:12px;padding:2px 8px}
+#mapmsg{position:absolute;z-index:3;left:12px;right:12px;top:12px;margin:0 auto;width:fit-content;max-width:calc(100% - 24px);background:var(--ink);color:#fff;border-radius:8px;padding:9px 14px;pointer-events:none}
+.mapinfo{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mapinfo span{flex:1 1 220px}#mapcoords summary{margin:0}#mapcoords textarea{height:104px;margin-top:8px}#mapres:empty{display:none}#mapdlg .acts{margin-top:0}
+.pts td{padding:3px 6px 3px 0;border:0}.pts td.f{display:table-cell}.pts td button{border:0;background:none;padding:0;width:32px;font-size:20px;color:var(--dim)}.pts td:first-child{width:28px}
+#pipebar [hidden]{display:none}
 #left{border-right:1px solid var(--line);padding:18px 15px;overflow:auto;background:var(--ui)}
 #left h3{margin:2px 0 10px;padding:0;border:0}#left h3.wide{margin:12px 0 5px;padding:20px 0 0;border-top:1px solid var(--line)}
 #palette{display:grid;gap:1px}#palette button{display:flex;align-items:center;gap:9px;background:none;border-color:transparent;padding:0 13px;min-height:40px;font-size:15px;text-align:left}
@@ -89,7 +101,7 @@ body{padding:0}#app{border:0;border-radius:0}button{min-height:44px}
 main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 46%}
 main.shut{grid-template-rows:auto minmax(0,1fr) 44px}main.shut #panel{display:none}
 aside{border:0;border-top:1px solid var(--line)}#panel{padding:4px 16px calc(20px + env(safe-area-inset-bottom,0px))}
-.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button,.bar .tick:first-of-type,#chip,#fold{display:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
+.bar{position:absolute;right:12px;bottom:12px;z-index:1;padding:0 0 0 10px;border:1px solid var(--line);border-radius:9px;gap:8px}.bar button:not(#ruler),.bar .tick:first-of-type,#chip,#fold{display:none}.bar #ruler{border:0;border-radius:0;border-right:1px solid var(--line);padding:0 10px 0 0}#mapdlg{padding:14px}#mapq{min-width:0}.bar #ruler[aria-pressed=true]{background:none}.bar select{border:0;background:none;height:42px}.tick{min-height:42px}
 #toast{bottom:68px}
 #grip{border:0;display:flex;align-items:center;justify-content:center;gap:10px;background:none;border-radius:0;flex:none}
 #grip span{width:36px;height:4px;border-radius:2px;background:var(--dim)}#grip b{font-size:14px;font-weight:500;color:var(--dim)}

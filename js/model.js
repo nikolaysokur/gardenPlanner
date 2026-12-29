@@ -1,7 +1,7 @@
 // Модель проєкту. Усі розміри в метрах. Похідні числа (площа, лунки) не зберігаються.
 // Координати дитини теплиці відносні до теплиці, секції відносні до грядки.
 // Сезон є окремою сутністю: грядки спільні, секції належать сезону.
-import { rectPoly, clip, halfPlanes, round, overlapArea, contains, visibleAreas } from './geometry.js';
+import { rectPoly, clip, halfPlanes, round, overlapArea, contains, visibleAreas, area, commonArea, inPoly, simple, segments, dist } from './geometry.js';
 import { layoutHoles, MIN_SPACING } from './planting.js';
 import { cropById, CROPS, TYPES, LAYERS, MATERIALS, BUILDINGS, PIPES, TANKS } from './catalog.js';
 
@@ -18,6 +18,35 @@ export function createProject({ name = 'Мій город', w = 20, h = 30, year
   return { app: 'garden-planner', schemaVersion: SCHEMA, id: uid(), name, plot: { w, h, base: 'soil', north: 0 },
     layers: {}, water: { ...WATER }, mower: 0.4,
     objects: [], sections: [], seasons: [s], activeSeasonId: s.id };
+}
+/** Контур ділянки: власні кути або прямокутник w × h. */
+export const plotPoly = p => p.plot.outline || rectPoly(0, 0, p.plot.w, p.plot.h);
+export const plotArea = p => area(plotPoly(p));
+/** Чому такий контур не підходить (або ''). */
+export function outlineProblem(pts) {
+  if (!simple(pts)) return 'Сторони ділянки не можуть перетинатися';
+  if (area(pts) < 1) return 'Ділянка замала';
+  return [0, 1].some(k => Math.max(...pts.map(q => q[k])) - Math.min(...pts.map(q => q[k])) > MAX_SIZE) ? `Ділянка більша за ${MAX_SIZE} м` : '';
+}
+/** Задати кути. Початок координат лишається у верхньому лівому куті рамки, тож об'єкти зсуваються разом із ним; повертає цей зсув. */
+export function setOutline(p, pts) {
+  const x = Math.min(...pts.map(q => q[0])), y = Math.min(...pts.map(q => q[1])), o = pts.map(q => [round(q[0] - x), round(q[1] - y)]);
+  p.plot.outline = o; p.plot.w = Math.max(...o.map(q => q[0])); p.plot.h = Math.max(...o.map(q => q[1]));
+  if (x || y) for (const k of p.objects) if (k.points) k.points = k.points.map(q => [round(q[0] - x), round(q[1] - y)]); else if (!k.parentId) { k.x = round(k.x - x); k.y = round(k.y - y); }
+  return { x, y };
+}
+/** Змінити довжину сторони i: її другий кут рухається вздовж неї. */
+export function setSide(pts, i, len) {
+  const j = (i + 1) % pts.length, [ax, ay] = pts[i], [bx, by] = pts[j], k = len / dist(pts[i], pts[j]), out = pts.map(q => [...q]);
+  out[j] = [ax + (bx - ax) * k, ay + (by - ay) * k]; return out;
+}
+/** Чи лежить об'єкт повністю на ділянці. */
+export function onPlot(p, o, r = absRect(p, o)) {
+  const box = { x: 0, y: 0, w: p.plot.w, h: p.plot.h }, poly = p.plot.outline;
+  if (!poly) return contains(box, r);
+  if (o?.points) return segments(o.points).every(([a, b]) => { const n = Math.ceil(dist(a, b) / .25) || 1; for (let i = 0; i <= n; i++) if (!inPoly([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n], poly, .01)) return false; return true; });
+  const R = r.w / 2, own = o && isRound(o) ? Array.from({ length: 32 }, (_, i) => [r.x + R + R * Math.cos(i * Math.PI / 16), r.y + R + R * Math.sin(i * Math.PI / 16)]) : rectPoly(r.x, r.y, r.w, r.h);
+  const a = area(own); return commonArea(poly, own) >= a - Math.max(1e-3, a * 1e-3);
 }
 export const isRound = o => !!TYPES[o.type]?.round && o.shape !== 'cube';
 export const byId = (p, id) => p.objects.find(o => o.id === id) || p.sections.find(s => s.id === id) || null;
@@ -199,12 +228,13 @@ export const label = s => cropName(s) + (s.variety ? `, ${s.variety}` : '');
 export function surfaces(p) {
   const pick = t => p.objects.filter(o => o.type === t);
   const covers = pick('cover'), paths = pick('path'), solid = [...pick('greenhouse'), ...pick('building'), ...pick('bed'), ...pick('tank').filter(o => !isRound(o))], inHouse = pick('path').filter(o => o.parentId);
-  const open = paths.filter(o => !o.parentId), bounds = { x: 0, y: 0, ...p.plot };
+  const open = paths.filter(o => !o.parentId), bounds = { x: 0, y: 0, w: p.plot.w, h: p.plot.h };
   // доріжка всередині теплиці лежить поверх теплиці, але під грядками
   const order = [null, ...covers, ...open, ...pick('greenhouse'), ...inHouse, ...solid.filter(o => o.type !== 'greenhouse')];
-  const rects = order.map(o => o ? absRect(p, o) : bounds), a = visibleAreas(rects, bounds);
+  const rects = order.map(o => o ? absRect(p, o) : bounds), a = visibleAreas(rects, bounds, p.plot.outline);
   for (const t of pick('tank').filter(isRound)) {
     const r = absRect(p, t), x = r.x + r.w / 2, y = r.y + r.h / 2;
+    if (p.plot.outline && !inPoly([x, y], p.plot.outline)) continue;
     for (let i = rects.length - 1; i >= 0; i--) { const q = rects[i]; if (x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h) { a[i] = Math.max(0, a[i] - Math.PI * r.w * r.w / 4); break; } }
   }
   const rows = order.map((o, i) => ({ id: o?.id || null, type: o?.type || 'base', name: o?.name || 'Решта ділянки', material: o ? o.material : p.plot.base, area: a[i] }))
@@ -229,9 +259,9 @@ export function stats(p, bedFilter = () => true) {
   return t;
 }
 export function warnings(p) {
-  const out = [], plot = { x: 0, y: 0, ...p.plot }, R = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
+  const out = [], R = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
   const beds = p.objects.filter(o => o.type === 'bed'), houses = p.objects.filter(o => o.type === 'greenhouse');
-  for (const o of p.objects) if (!contains(plot, R.get(o.id))) out.push({ id: o.id, text: `${o.name}: виходить за межі ділянки` });
+  for (const o of p.objects) if (!onPlot(p, o, R.get(o.id))) out.push({ id: o.id, text: `${o.name}: виходить за межі ділянки` });
   const pairs = (list, f) => list.forEach((a, i) => list.slice(i + 1).forEach(b => f(a, b)));
   const cross = (a, b) => { if (overlapArea(R.get(a.id), R.get(b.id))) out.push({ id: a.id, text: `${a.name} накладається на «${b.name}»` }); };
   pairs(beds, cross); pairs(houses, cross);
@@ -272,6 +302,12 @@ export function parseProject(input) {
   const one = (v, set, def) => Object.hasOwn(set, v) ? v : def;
   const obj = v => v && typeof v === 'object' ? v : {};
   const plot = { w: num(d.plot?.w, 1, MAX_SIZE, 'розмір ділянки'), h: num(d.plot?.h, 1, MAX_SIZE, 'розмір ділянки'), base: one(d.plot.base, MATERIALS, 'soil'), north: num(d.plot.north ?? 0, 0, 360, 'північ') };
+  if (d.plot.outline) {
+    const pts = arr(d.plot.outline, 'контур ділянки'); if (pts.length < 3 || pts.length > 100) bad('контур ділянки');
+    plot.outline = pts.map(q => arr(q, 'контур ділянки')).map(q => [num(q[0], 0, MAX_SIZE, 'контур ділянки'), num(q[1], 0, MAX_SIZE, 'контур ділянки')]);
+    if (outlineProblem(plot.outline)) bad('контур ділянки');
+    plot.w = Math.max(...plot.outline.map(q => q[0])); plot.h = Math.max(...plot.outline.map(q => q[1]));
+  }
   const seasons = arr(d.seasons, 'немає сезонів').map(s => ({ id: id(s?.id), year: num(s.year, 1900, 2200, 'рік сезону'), name: str(s.name, String(s.year)) }));
   if (!seasons.length) bad('немає сезонів');
   const objects = arr(d.objects, "немає об'єктів").map(o => {

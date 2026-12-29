@@ -1,6 +1,6 @@
 // Малювання плану. Одна секція = один шлях на canvas, лише видимі ряди й лунки.
-import { rectPoly, halfPlanes, clipLine, overlapArea } from './geometry.js';
-import { absRect, layoutOf, sectionsOf, label } from './model.js';
+import { rectPoly, halfPlanes, clipLine, overlapArea, signedArea, dist, segments } from './geometry.js';
+import { plotPoly, absRect, layoutOf, sectionsOf, label } from './model.js';
 import { irrigation } from './water.js';
 import { MATERIALS, BUILDINGS } from './catalog.js';
 
@@ -28,7 +28,13 @@ export function knots(o, v) {
   o.points.slice(1).forEach((q, i) => { const a = o.points[i]; if (Math.hypot(q[0] - a[0], q[1] - a[1]) * v.s > 50) out.push({ ...at([(q[0] + a[0]) / 2, (q[1] + a[1]) / 2]), i: i + 1, mid: true }); });
   return out;
 }
-export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null }) {
+/** Кути ділянки та середини сторін (потягни середину, щоб додати кут). */
+export function corners(p, v) {
+  const l = plotPoly(p), at = q => ({ x: (q[0] - v.x) * v.s, y: (q[1] - v.y) * v.s }), out = l.map((q, i) => ({ ...at(q), i }));
+  l.forEach((a, i) => { const b = l[(i + 1) % l.length]; if (dist(a, b) * v.s > 60) out.push({ ...at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), i: i + 1, mid: true }); });
+  return out;
+}
+export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, moving = false, drip = null, shaping = false }) {
   const on = k => !p.layers[k]?.hide;
   const X = x => (x - v.x) * v.s, Y = y => (y - v.y) * v.s;
   const box = r => [X(r.x), Y(r.y), r.w * v.s, r.h * v.s];
@@ -41,7 +47,8 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const width = (t, size) => { ctx.font = `600 ${size}px ${FONT}`; return ctx.measureText(t).width; };
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = C.out; ctx.fillRect(0, 0, W, H);
-  const plot = { x: 0, y: 0, ...p.plot };
+  const plot = { x: 0, y: 0, w: p.plot.w, h: p.plot.h }, poly = plotPoly(p), own = p.plot.outline;
+  const trail = () => { ctx.beginPath(); poly.forEach((q, i) => i ? ctx.lineTo(X(q[0]), Y(q[1])) : ctx.moveTo(X(q[0]), Y(q[1]))); ctx.closePath(); };
   const ground = (r, m) => {
     const [x, y, w, h] = box(r), M = MATERIALS[m];
     ctx.fillStyle = M.color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r === plot ? 0 : 3); ctx.fill();
@@ -51,8 +58,9 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     for (let j = Math.max(0, Math.floor((v.y - r.y) / g)); j < Math.min(r.h, v.y + H / v.s - r.y) / g; j++)
       for (let i = Math.max(0, Math.floor((v.x - r.x) / g)); i < Math.min(r.w, v.x + W / v.s - r.x) / g - .5; i++) { const px = (i + (j % 2 ? .75 : .25)) * g, py = (j + .5) * g; if (px < r.w && py < r.h) ctx.fillRect(x + px * v.s, y + py * v.s, 1.5, 1.5); }
   };
-  ctx.fillStyle = C.plot; ctx.fillRect(...box(plot));
+  ctx.save(); trail(); ctx.fillStyle = C.plot; ctx.fill(); ctx.clip();
   if (p.plot.base !== 'soil') ground(plot, p.plot.base);
+  ctx.restore();
   const all = new Map(p.objects.map(o => [o.id, absRect(p, o)]));
   const tag = (t, x, y) => { const w = width(t, 13) + 12; ctx.fillStyle = '#fffbf2'; ctx.globalAlpha = .94; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 5); ctx.fill(); ctx.globalAlpha = 1; text(t, x, y + 1, 13, '#3b4a40'); };
   const named = (o, r, min = 30) => { const [x, y, w, h] = box(r); if (w > width(o.name, 13) + 16 && h > min) tag(o.name, x + w / 2, y + Math.min(18, h / 2)); else if (h > width(o.name, 13) + 16 && w > min - 8) { ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(-Math.PI / 2); tag(o.name, 0, 0); ctx.restore(); } };
@@ -66,15 +74,26 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
   const step = [0.1, 0.5, 1, 5, 10, 50, 100].find(s => s * v.s >= 9) || 100;
   const major = { 0.1: 10, 0.5: 2, 1: 5, 5: 2, 10: 5, 50: 2, 100: 5 }[step];
   const x0 = Math.max(0, v.x), x1 = Math.min(plot.w, v.x + W / v.s), y0 = Math.max(0, v.y), y1 = Math.min(plot.h, v.y + H / v.s);
+  ctx.save(); trail(); ctx.clip();
   if (grid) for (const strong of [false, true]) {
     ctx.beginPath(); ctx.strokeStyle = strong ? C.grid2 : C.grid; ctx.lineWidth = 1;
     for (let i = Math.ceil(x0 / step - 1e-6); i * step <= x1; i++) if ((i % major === 0) === strong) { const x = Math.round(X(i * step)) + .5; ctx.moveTo(x, Y(y0)); ctx.lineTo(x, Y(y1)); }
     for (let i = Math.ceil(y0 / step - 1e-6); i * step <= y1; i++) if ((i % major === 0) === strong) { const y = Math.round(Y(i * step)) + .5; ctx.moveTo(X(x0), y); ctx.lineTo(X(x1), y); }
     ctx.stroke();
   }
-  ctx.strokeStyle = '#5c6b62'; ctx.lineWidth = 2; ctx.strokeRect(...box(plot));
+  ctx.restore();
+  ctx.strokeStyle = '#5c6b62'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; trail(); ctx.stroke();
+  if (own) { // довжина кожної сторони зовні контуру
+    const cw = signedArea(own) > 0 ? 1 : -1;
+    own.forEach((a, i) => {
+      const b = own[(i + 1) % own.length], L = dist(a, b); if (L * v.s < 46) return;
+      const nx = (b[1] - a[1]) / L * cw, ny = -(b[0] - a[0]) / L * cw; let t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (t > 1.55) t -= Math.PI; else if (t <= -1.6) t += Math.PI;
+      ctx.save(); ctx.translate(X((a[0] + b[0]) / 2) + nx * 14, Y((a[1] + b[1]) / 2) + ny * 14); ctx.rotate(t); text(`${nf(L, 1)} м`, 0, 0, 14, '#4b5b51'); ctx.restore();
+    });
+  } else {
   text(`${nf(plot.w)} м`, X(plot.w / 2), Y(0) - 14, 14, '#4b5b51');
   if (X(0) > 26 || X(0) < 0) { ctx.save(); ctx.translate(X(0) - 12, Y(plot.h / 2)); ctx.rotate(-Math.PI / 2); text(`${nf(plot.h)} м`, 0, 0, 14, '#4b5b51'); ctx.restore(); }
+  }
 
   const R = all;
   if (on('builds')) for (const o of p.objects) if (o.type === 'greenhouse' && seen(R.get(o.id))) {
@@ -167,11 +186,16 @@ export function draw(ctx, { p, v, W, H, dpr, sel, gap, trace, grid = true, movin
     for (const word of o.name.split(' ')) { const last = rows.at(-1); if (last && ctx.measureText(`${last} ${word}`).width < w - 8) rows[rows.length - 1] += ` ${word}`; else rows.push(word); }
     rows.forEach((t, i) => text(t, x + w / 2, y + h / 2 + (i - (rows.length - 1) / 2) * size * 1.2, size, '#7a6124')); ctx.restore();
   }
-  if (trace) {
+  if (trace?.ruler && trace.cur && !trace.pts.length) { ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(trace.cur[0]), Y(trace.cur[1]), 5.5, 0, 7); ctx.stroke(); }
+  else if (trace) {
     const pts = trace.cur ? [...trace.pts, trace.cur] : trace.pts;
     ctx.strokeStyle = C.accent; ctx.lineWidth = 3; ctx.setLineDash([7, 5]); ctx.beginPath(); pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = C.ui; for (const q of pts) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), 5.5, 0, 7); ctx.fill(); ctx.stroke(); }
-    if (pts.length > 1) { const [a, b] = pts.slice(-2); text(`${nf(Math.hypot(a[0] - b[0], a[1] - b[1]))} м`, X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2) - 14, 14, C.accent, { halo: C.ui, w: 700 }); }
+    if (pts.length > 1) for (const [a, b] of trace.ruler ? segments(pts) : [pts.slice(-2)]) if (!trace.ruler || dist(a, b) * v.s > 30) { text(`${nf(Math.hypot(a[0] - b[0], a[1] - b[1]))} м`, X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2) - 14, 14, C.accent, { halo: C.ui, w: 700 }); }
+  }
+  if (shaping) for (const k of corners(p, v)) {
+    ctx.beginPath(); ctx.arc(k.x, k.y, k.mid ? 4.5 : gap > 8 ? 10 : 7, 0, 7); ctx.fillStyle = k.mid ? C.accent : C.ui; ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke();
+    if (!k.mid) { const c = [plot.w / 2, plot.h / 2], q = poly[k.i], L = dist(q, c) || 1; text(String(k.i + 1), k.x + (c[0] - q[0]) / L * 22, k.y + (c[1] - q[1]) / L * 22, 13, C.accent, { halo: C.plot, w: 700 }); }
   }
   if (sel?.type === 'pipe') {
     ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); sel.points.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q[0]), Y(q[1]))); ctx.stroke();

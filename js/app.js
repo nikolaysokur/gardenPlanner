@@ -1,9 +1,11 @@
 import * as M from './model.js';
-import { round, lineLength, nearest, segments, dist } from './geometry.js';
+import { round, lineLength, nearest, segments, dist, rectPoly } from './geometry.js';
 import { CROPS, SOURCES, cropById, TYPES, LAYERS, LAYER_COLOR, MATERIALS, BUILDINGS, PLANTS, PIPES, TANKS } from './catalog.js';
 import { store, saveFile } from './storage.js';
 import { irrigation, autoRoute, dripOf } from './water.js';
-import { draw, handles, knots, readColors, nf } from './render.js';
+import { draw, handles, knots, corners, readColors, nf } from './render.js';
+import { createMap } from './map.js';
+import { planFromMap } from './geo.js';
 
 // Більшість іконок: Lucide (ліцензія ISC)
 const ICON = {"bed": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>", "greenhouse": "<path d=\"M3 10a2 2 0 0 1 .7-1.500l7-6a2 2 0 0 1 2.600 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 21v-6a4 4 0 0 1 8 0v6\"/>", "path": "<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.500a3.500 3.500 0 0 0 0-7h-11a3.500 3.500 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>", "cover": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"1\" stroke-dasharray=\"2.500 2.500\"/>", "tree": "<path d=\"M10 10v.2A3 3 0 0 1 8.900 16H5a3 3 0 0 1-1-5.800V10a3 3 0 0 1 6 0ZM7 16v6M13 19v3M12 19h8.300a1 1 0 0 0 .7-1.700L18 14h.3a1 1 0 0 0 .7-1.700L16 9h.2a1 1 0 0 0 .8-1.700L13 3l-1.400 1.500\"/>", "bush": "<path d=\"M8 19a4 4 0 0 1-2.240-7.320A3.500 3.500 0 0 1 9 6.030V6a3 3 0 1 1 6 0v.04a3.500 3.500 0 0 1 3.240 5.650A4 4 0 0 1 16 19ZM12 19v3\"/>", "tank": "<path d=\"M7 16.300c2.200 0 4-1.830 4-4.050 0-1.160-.57-2.260-1.710-3.190S7.290 6.750 7 5.300c-.29 1.450-1.140 2.840-2.290 3.760S3 11.100 3 12.250c0 2.220 1.800 4.050 4 4.050zM12.560 6.600A10.970 10.970 0 0 0 14 3.020c.5 2.500 2 4.900 4 6.500s3 3.500 3 5.500a6.980 6.980 0 0 1-11.910 4.970\"/>", "note": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\"/>", "building": "<path d=\"M3 21V8l9-5 9 5v13zM7 21v-8h10v8M7 17h10\"/>", "pipe": "<path d=\"M3 7h8a3 3 0 0 1 3 3v4a3 3 0 0 0 3 3h4M3 5v4M21 15v4\"/>", "tap": "<path d=\"M4 9h9a4 4 0 0 1 4 4v2h-4v-1H4zM9 9V5M6 5h6M15 19v.01\"/>", "sprinkler": "<path d=\"M12 21v-9M8 21h8M12 9V8M7 10 4 8M17 10l3-2M8 6 6 3M16 6l2-3\"/>"};
@@ -16,7 +18,7 @@ const cv = $('plan'), ctx = cv.getContext('2d');
 let P, sel = null, view = { x: 0, y: 0, s: 20 }, W = 0, H = 0, touch = matchMedia('(pointer:coarse)').matches;
 let undo = [], redo = [], autosave = true, dirty = false, frame = 0, timer = 0;
 let hand = false; const grid = () => $('snapon').checked ? +$('snap').value : 0;
-let trace = null, tab = 'plan';
+let trace = null, tab = 'plan', shaping = false; // trace: труба або рулетка; shaping: тягнемо кути ділянки
 const get = () => M.byId(P, sel);
 /** Посадка, яку редагує панель: вибрана секція або єдина секція вибраної грядки. */
 const plant = () => { const o = get(); return !o ? null : M.isSection(o) ? o : o.type === 'bed' ? M.wholeSection(P, o) : null; };
@@ -55,29 +57,31 @@ function travel(from, to) {
 const sample = M.sampleProject;
 const pickSample = () => { sel = P.objects.find(o => o.name === 'Картопля')?.id || null; refresh(); };
 function open(p, { fresh = true } = {}) {
-  P = p; sel = null; trace = null; tab = 'plan'; undo = []; redo = []; dirty = false; flush(); refresh();
+  P = p; sel = null; trace = null; shaping = false; tab = 'plan'; undo = []; redo = []; dirty = false; flush(); refresh();
   if (fresh) fit(true);
 }
-function select(id) { sel = id; if (id) reveal(); $('panel').scrollTop = 0; refresh(); }
+function select(id) { sel = id; shaping = false; if (id) reveal(); $('panel').scrollTop = 0; refresh(); }
 let toastTimer;
 function toast(t) { const e = $('toast'); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- вигляд ---------- */
 function paint() {
   if (!W || !P) return;
-  draw(ctx, { p: P, v: view, W, H, dpr: devicePixelRatio || 1, sel: get(), gap: gap(), trace, grid: $('grid').checked, moving: !!drag?.moved && drag.mode !== 'pan', drip: tab === 'water' && !sel ? null : n => sel && (n.id === sel || n.o.id === sel) });
+  draw(ctx, { p: P, v: view, W, H, dpr: devicePixelRatio || 1, sel: get(), gap: gap(), trace, shaping: shaping && !sel, grid: $('grid').checked, moving: !!drag?.moved && drag.mode !== 'pan', drip: tab === 'water' && !sel ? null : n => sel && (n.id === sel || n.o.id === sel) });
   cv.dataset.view = `${view.x},${view.y},${view.s}`; $('north').lastElementChild.style.transform = `rotate(${P.plot.north}deg)`;
-  $('chip').textContent = `${nf(P.plot.w)} × ${nf(P.plot.h)} м · план зверху`; $('chip').hidden = !!trace;
-  $('pipebar').hidden = !trace; if (trace) { $('pipetext').textContent = trace.pts.length ? `Труба: ${nf(lineLength(trace.pts))} м. Торкніться наступної точки` : 'Торкніться бака, крана або іншої труби'; $('pipeok').disabled = trace.pts.length < 2; }
+  $('chip').textContent = `${P.plot.outline ? `${nf(M.plotArea(P) / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`} · план зверху`; $('chip').hidden = !!trace;
+  $('pipebar').hidden = !trace; $('ruler').setAttribute('aria-pressed', String(!!trace?.ruler)); $('pick').setAttribute('aria-pressed', String(!hand && !trace)); $('pipeok').textContent = trace?.ruler ? 'Заново' : 'Готово'; $('pipeno').textContent = trace?.ruler ? 'Закрити' : 'Скасувати';
+  if (trace?.ruler) { const n = trace.pts.length; $('pipetext').textContent = n > 1 ? `${n > 2 ? 'Разом' : 'Відстань'}: ${nf(lineLength(trace.pts))} м` : n ? 'Торкніться другої точки' : 'Рулетка: торкніться першої точки'; $('pipeok').hidden = n < 2; }
+  else if (trace) { $('pipeok').hidden = false; $('pipetext').textContent = trace.pts.length ? `Труба: ${nf(lineLength(trace.pts))} м. Торкніться наступної точки` : 'Торкніться бака, крана або іншої труби'; $('pipeok').disabled = trace.pts.length < 2; }
   $('pname').textContent = P.name; $('undo').disabled = !undo.length; $('redo').disabled = !redo.length;
 }
 function fit(content = false) {
-  let r = { x: 0, y: 0, ...P.plot };
+  let r = { x: 0, y: 0, w: P.plot.w, h: P.plot.h };
   if (content && P.objects.length) {
     const a = P.objects.map(o => M.absRect(P, o)), x = Math.min(...a.map(k => k.x)), y = Math.min(...a.map(k => k.y));
     r = { x, y, w: Math.max(...a.map(k => k.x + k.w)) - x, h: Math.max(...a.map(k => k.y + k.h)) - y };
   }
-  const top = W < 500 ? 34 : 60, side = W < 700 ? 13 : 40, s = Math.max(.2, Math.min((W - side * 2) / r.w, (H - top - 34) / r.h, 200));
+  const top = W < 500 ? 34 : 60, side = P.plot.outline ? 34 : W < 700 ? 13 : 40, s = Math.max(.2, Math.min((W - side * 2) / r.w, (H - top - 34) / r.h, 200));
   view = { s, x: r.x + r.w / 2 - W / 2 / s, y: r.y + r.h / 2 - (H + top - 34) / 2 / s }; refresh(false);
 }
 function zoom(k, cx = W / 2, cy = H / 2) {
@@ -136,7 +140,24 @@ function snapPoint(q, skip) {
   if (best) return best.c.map(v => round(v));
   const g = grid(); return w.map(v => round(g ? Math.round(v / g) * g : v));
 }
+/** Точка рулетки: чіпляється до кутів, центрів і країв, але не до сітки, щоб не округлювати відстань. */
+function rulerPoint(q) {
+  const w = [world(q).x, world(q).y], spots = [], edges = [], ring = l => { spots.push(...l); l.forEach((a, i) => edges.push([a, l[(i + 1) % l.length]])); };
+  ring(M.plotPoly(P));
+  for (const o of P.objects) if (!layerOf(o).hide) { const r = M.absRect(P, o); if (o.points) { spots.push(...o.points); edges.push(...segments(o.points)); } else if (M.isRound(o)) spots.push([r.x + r.w / 2, r.y + r.h / 2]); else ring(rectPoly(r.x, r.y, r.w, r.h)); }
+  for (const [l, lim] of [[spots, touch ? 18 : 10], [edges.map(([a, b]) => nearest(w, a, b)), touch ? 12 : 7]]) {
+    const b = l.reduce((m, c) => { const d = dist(c, w); return d < m.d ? { d, c } : m; }, { d: lim / view.s }); if (b.c) return b.c.map(v => round(v));
+  }
+  return w.map(v => round(v));
+}
+const tracePoint = q => trace.ruler ? rulerPoint(q) : snapPoint(q);
+function setRuler(on) { if (on) { setHand(false); shaping = false; sel = null; trace = { ruler: true, pts: [], cur: null }; } else { trace = null; cv.style.cursor = ''; } refresh(); }
+/** Кут ділянки під вказівником. */
+function hitCorner(q) { const k = corners(P, view).map(h => ({ ...h, d: Math.hypot(h.x - q.x, h.y - q.y) })).sort((a, b) => a.d - b.d || (a.mid ? 1 : -1))[0]; return k.d <= (touch ? 24 : 12) ? k : null; }
+/** Новий контур; false, якщо він неможливий. Зсув початку координат компенсуємо виглядом. */
+function reshape(pts) { const bad = M.outlineProblem(pts); if (bad) { toast(bad); return false; } edit(() => { const d = M.setOutline(P, pts); view.x -= d.x; view.y -= d.y; }); return true; }
 function endTrace(ok) {
+  if (trace?.ruler) return setRuler(ok);
   const t = trace; trace = null; cv.style.cursor = '';
   if (ok && t?.pts.length > 1) { edit(() => { sel = M.addPipe(P, t.pts).id; }); select(sel); } else refresh();
 }
@@ -144,7 +165,14 @@ const pick2 = (a, b, size) => a.edge >= b.edge && (a.edge > b.edge || a.d <= b.d
 function moveDrag(q) {
   const dx = (q.x - drag.at.x) / view.s, dy = (q.y - drag.at.y) / view.s;
   if (drag.mode === 'pan') { view.x = drag.view.x - dx; view.y = drag.view.y - dy; return refresh(false); }
+  if (drag.mode === 'measure') { trace.pts = [drag.start, rulerPoint(q)]; trace.cur = null; return refresh(false); }
   P = JSON.parse(drag.before);
+  if (drag.mode === 'corner') {
+    const l = M.plotPoly(P).map(k => [...k]), { i, mid } = drag.corner, g = grid(), w = [drag.at0[0] + dx, drag.at0[1] + dy].map((v, k) => {
+      const near = g ? l.filter((_, j) => mid || j !== i).map(k2 => k2[k]).find(u => Math.abs(u - v) * view.s < 8) : undefined; return round(near ?? (g ? Math.round(v / g) * g : v), 2); });
+    if (mid) l.splice(i, 0, w); else l[i] = w;
+    drag.pts = l; P.plot.outline = l; return refresh();
+  }
   const o = M.byId(P, drag.id), r = drag.rect;
   if (drag.handle?.knot) {
     const c = snapPoint(q, o.id), { i, mid } = drag.handle; mid ? o.points.splice(i, 0, c) : o.points[i] = c; return refresh();
@@ -174,6 +202,8 @@ function moveDrag(q) {
 function endDrag(cancel) {
   if (!drag) return; const d = drag; drag = null;
   if (d.mode === 'pan' || !d.moved) return;
+  if (d.mode === 'measure') { if (cancel) trace.pts = []; return refresh(false); }
+  if (d.mode === 'corner') { P = JSON.parse(d.before); return cancel || !d.pts || !reshape(d.pts) ? refresh() : undefined; }
   if (cancel) { P = JSON.parse(d.before); return refresh(); }
   const o = get();
   if (o.type === 'pipe') { const pts = o.points.filter((q, i, l) => !i || dist(q, l[i - 1]) > .03); if (pts.length > 1) o.points = pts; else P = JSON.parse(d.before); }
@@ -190,21 +220,23 @@ cv.addEventListener('pointerdown', e => {
     pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: view.s, w: world({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) }; return;
   }
   if (pts.size > 2) return;
-  const w = world(q), h = e.button === 0 && !trace && !hand && hitHandle(q); let mode = 'pan', o = get();
-  if (h) mode = 'resize';
-  else if (e.button === 0 && !trace && !hand) {
+  const corner = e.button === 0 && shaping && !hand && !trace && hitCorner(q), w = world(q), h = e.button === 0 && !trace && !hand && !shaping && hitHandle(q); let mode = 'pan', o = get();
+  if (corner) mode = 'corner'; else if (trace?.ruler && !touch && !hand && e.button === 0) mode = 'measure';
+  else if (h) mode = 'resize';
+  else if (e.button === 0 && !trace && !hand && !shaping) {
     if (o && !free(o)) o = null;
     if (o && M.isSection(o) && inside(o, w)) { const b = M.byId(P, o.bedId); if (o.w >= b.w && o.h >= b.h) o = b; mode = 'move'; }
     else if (o && !M.isSection(o) && inside(o, w) && (o.type === 'bed' || hit(w) === o || TYPES[o.type].layer === 'covers' && !hit(w))) mode = 'move';
     else if (!touch && (o = hit(w)) && o.type !== 'cover') mode = 'move'; // газон спершу вибирають, інакше не посунути план
   }
-  drag = { mode, at: q, view: { ...view }, moved: false, handle: h, id: o?.id, rect: o && M.absRect(P, o), before: JSON.stringify(P) };
+  drag = { mode, at: q, view: { ...view }, moved: false, corner, at0: corner && [view.x + corner.x / view.s, view.y + corner.y / view.s], start: mode === 'measure' && rulerPoint(q), handle: h, id: o?.id, rect: o && M.absRect(P, o), before: JSON.stringify(P) };
 });
 cv.addEventListener('pointermove', e => {
   const q = pos(e);
   if (!pts.has(e.pointerId)) {
-    if (trace && trace.pts.length) { trace.cur = snapPoint(q); refresh(false); }
+    if (trace && (trace.ruler ? !trace.done : trace.pts.length)) { trace.cur = tracePoint(q); refresh(false); }
     if (hand) cv.style.cursor = 'grab'; else if (trace) cv.style.cursor = 'crosshair';
+    else if (shaping && P) cv.style.cursor = hitCorner(q) ? 'move' : 'grab';
     else if (e.pointerType === 'mouse' && P) { const h = hitHandle(q), o = hit(world(q)); cv.style.cursor = h?.knot ? 'move' : h ? ({ '00': 'nwse', 22: 'nwse', 20: 'nesw', '02': 'nesw', 10: 'ns', 12: 'ns' }[`${h.kx}${h.ky}`] || 'ew') + '-resize' : o && (o.type !== 'cover' || o.id === sel) ? 'move' : 'grab'; }
     return;
   }
@@ -226,10 +258,13 @@ function up(e) {
   if (!pts.delete(e.pointerId)) return;
   if (pinch) { if (!pts.size) pinch = null; return; }
   const d = drag, cancel = e.type === 'pointercancel'; endDrag(cancel);
+  if (d?.mode === 'measure' && d.moved) { if (trace) trace.done = true; return; }
   if (!d || d.moved || cancel || d.handle) return;
-  if (hand) return;
+  if (hand || shaping) return;
   if (trace) {
-    const c = snapPoint(d.at), last = trace.pts.at(-1); trace.cur = null;
+    if (trace.done) { trace.pts = []; trace.done = false; }
+    const c = tracePoint(d.at), last = trace.pts.at(-1); trace.cur = null;
+    if (last && dist(last, c) < .03 && trace.ruler) { trace.done = trace.pts.length > 1; return refresh(false); }
     if (last && dist(last, c) < .03) return trace.pts.length > 1 ? endTrace(true) : undefined; // дотик по тій самій точці завершує
     trace.pts.push(c); return refresh(false);
   }
@@ -243,11 +278,11 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { e.preventDefault(); const q = pos(e); zoom(Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * (e.ctrlKey ? .01 : .0022)), q.x, q.y); }, { passive: false });
 
 /* ---------- дії ---------- */
-function setHand(v) { hand = v; $('hand').setAttribute('aria-pressed', String(v)); $('pick').setAttribute('aria-pressed', String(!v)); }
+function setHand(v) { hand = v; if (trace?.ruler) trace = null; $('hand').setAttribute('aria-pressed', String(v)); $('pick').setAttribute('aria-pressed', String(!v)); }
 function add(type) {
-  setHand(false);
+  setHand(false); shaping = false;
   const T = TYPES[type]; if (P.layers[T.layer]) edit(() => { delete P.layers[T.layer]; }); // щоб новий об'єкт було видно
-  if (type === 'pipe') { if (trace) return endTrace(false); sel = null; trace = { pts: [], cur: null }; return refresh(); }
+  if (type === 'pipe') { if (trace && !trace.ruler) return endTrace(false); sel = null; trace = { pts: [], cur: null }; return refresh(); }
   trace = null;
   const w = Math.min(T.w, P.plot.w), h = Math.min(T.h, P.plot.h), flat = ['cover', 'path', 'note', 'sprinkler'].includes(type);
   const cx = Math.min(P.plot.w, Math.max(0, view.x + W / 2 / view.s)), cy = Math.min(P.plot.h, Math.max(0, view.y + H / 2 / view.s));
@@ -256,17 +291,30 @@ function add(type) {
   let rect = null;
   search: for (let k = 0; k <= 60; k++) for (let i = -k; i <= k; i++) for (const [a, b] of [[i, -k], [i, k], [-k, i], [k, i]]) {
     const r = { x: round(Math.round((cx - w / 2 + a * .5) * 2) / 2), y: round(Math.round((cy - h / 2 + b * .5) * 2) / 2), w, h };
-    if (r.x < 0 || r.y < 0 || r.x + w > P.plot.w || r.y + h > P.plot.h) continue;
+    if (!M.onPlot(P, null, r)) continue;
     if (!others.some(o => hits(r, o))) { rect = r; break search; }
   }
   if (!rect) { rect = { x: Math.max(0, round(cx - w / 2, 1)), y: Math.max(0, round(cy - h / 2, 1)), w: Math.min(w, P.plot.w), h: Math.min(h, P.plot.h) }; toast('Поруч немає вільного місця: пересуньте об\'єкт'); }
   edit(() => { sel = M.addObject(P, type, rect).id; }); select(sel);
 }
+const geoMap = createMap({
+  onMove: v => store.geo(P.id, v),
+  onApply: (pts, fresh) => {
+    const { outline, north } = planFromMap(pts), was = store.geo(P.id);
+    if (fresh) { if (timer) flush(); open(M.createProject({ name: 'Моя ділянка з мапи', year: new Date().getFullYear() + (new Date().getMonth() > 8) })); store.geo(P.id, was); }
+    edit(() => { M.setOutline(P, outline); P.plot.north = north; }); select(null); tab = 'plan'; fit();
+    toast(fresh ? 'Створено нову ділянку за мапою' : 'Межі взято з мапи. Повернути можна стрілкою «Скасувати»');
+  } });
+const openMap = () => { if ($('dlg').open) $('dlg').close(); trace = null; geoMap.open(store.geo(P.id)); };
 const actions = {
+  map: openMap,
+  shape: () => { shaping = !shaping; trace = null; setHand(false); if (shaping) fit(); refresh(); },
+  cutCorner: i => { const l = M.plotPoly(P).filter((_, k) => k !== +i); l.length > 2 && reshape(l); },
+  square: () => { edit(() => { delete P.plot.outline; }); toast('Ділянка знову прямокутна'); },
   close: () => select(null),
   sel: id => select(id),
   addSec: () => { const b = get(); let s; edit(() => { s = M.addSection(P, b); if (s && !M.wholeSection(P, b)) sel = s.id; }); s ? select(sel) : toast('Вільного місця немає: поділіть або зменште секцію'); },
-  tab: id => { tab = id; $('panel').scrollTop = 0; refresh(); },
+  tab: id => { tab = id; shaping = false; $('panel').scrollTop = 0; refresh(); },
   hide: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.hide = !l.hide; if (sel && layerOf(get()).hide) sel = null; }),
   lock: k => edit(() => { const l = P.layers[k] ||= { hide: false, lock: false }; l.lock = !l.lock; }),
   dripAll: () => { edit(() => P.sections.forEach(s => { if (s.seasonId === P.activeSeasonId && !s.drip) s.drip = { ...M.DRIP }; })); toast('Крапельний полив увімкнено на всіх грядках'); },
@@ -300,6 +348,7 @@ document.addEventListener('keydown', e => {
   if (ctrl && k === 'KeyY') { e.preventDefault(); return travel(redo, undo); }
   if (ctrl && k === 'KeyS') { e.preventDefault(); return doSave(); }
   if (trace && (k === 'Enter' || k === 'Escape')) { e.preventDefault(); return endTrace(k === 'Enter'); }
+  if (k === 'KeyM' && !ctrl) { e.preventDefault(); return setRuler(!trace?.ruler); }
   if (k === 'Escape') return select(o && M.isSection(o) ? o.bedId : null);
   if (!o || drag) return;
   if (ctrl && k === 'KeyD' && !M.isSection(o)) { e.preventDefault(); return actions.dup(); }
@@ -367,14 +416,22 @@ const rects = o => `<div class="row">${num('x', 'X', o.x)}${num('y', 'Y', o.y)}$
 const title = (color, name, sub, up = '') => `<h3 class="first">Властивості${up}</h3><div class="title"><i style="background:${color}"></i><div><h2>${esc(name)}</h2><p>${sub}</p></div></div>`;
 const card = (t, l, a) => `<div class="card"><p>${t}</p><b>${nf(l.plants)}</b><div><span>Лунок</span><strong>${nf(l.holes)}</strong></div><div><span>Площа секції</span><strong>${m2(a)}</strong></div></div>`;
 
+function shapeHTML() {
+  const l = M.plotPoly(P), f = (k, t, v) => `<input id="f-${k}" data-k="${k}" aria-label="${t}" inputmode="decimal" autocomplete="off" value="${nf(v).replace(/\s/g, '')}">`;
+  return `<h3>Кути ділянки</h3><p class="dim">Тягніть білі точки на плані або впишіть числа. Маленька точка посередині сторони додає кут.</p>
+  <table class="pts"><tr><th>№</th><th>X, м</th><th>Y, м</th><th></th></tr>${l.map((q, i) => `<tr><td>${i + 1}</td><td class="f">${f(`px${i}`, `Кут ${i + 1}, X`, q[0])}</td><td class="f">${f(`py${i}`, `Кут ${i + 1}, Y`, q[1])}</td><td>${l.length > 3 ? `<button data-a="cutCorner" data-id="${i}" aria-label="Прибрати кут ${i + 1}" title="Прибрати кут">×</button>` : ''}</td></tr>`).join('')}</table>
+  <h3>Сторони</h3><div class="row" id="edges">${l.map((q, i) => { const j = (i + 1) % l.length; return num(`side${i}`, `Від ${i + 1} до ${j + 1}`, round(dist(q, l[j]), 2)); }).join('')}</div>
+  <p class="dim">Коли змінюєте довжину, рухається другий кут сторони, тому сусідня сторона теж зміниться.</p>${P.plot.outline ? `<div class="acts">${btn('square', 'Зробити прямокутною')}</div>` : ''}`;
+}
 function panelHTML() {
   const o = get();
   if (!o && tab === 'water') return waterHTML();
   if (!o && tab === 'mow') return mowHTML();
   if (!o) {
-    const t = M.stats(P), a = P.plot.w * P.plot.h;
-    return `<div data-view="home">${tabs()}<h2>Ділянка ${nf(P.plot.w)} × ${nf(P.plot.h)} м</h2><p class="dim">${nf(a)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
-    <div class="row">${num('pw', 'Ширина', P.plot.w)}${num('ph', 'Довжина', P.plot.h)}${num('north', 'Північ від верху', P.plot.north, '°')}</div>
+    const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline;
+    return `<div data-view="home">${tabs()}<h2>Ділянка ${own ? `${nf(a / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`}</h2><p class="dim">${nf(a, own ? 0 : 2)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
+    <div class="row">${num('pw', own ? 'Найбільша ширина' : 'Ширина', P.plot.w)}${num('ph', own ? 'Найбільша довжина' : 'Довжина', P.plot.h)}${num('north', 'Північ від верху', P.plot.north, '°')}</div>
+    <div class="acts">${btn('map', 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}
     <div class="row"><label class="f">Сезон<select id="f-season" data-k="season">${P.seasons.map(s => `<option value="${s.id}" ${s.id === P.activeSeasonId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><div class="f">&nbsp;${btn('season', 'Новий сезон')}</div></div>
     ${big(t.holes, t.plants)}${warnBox()}${t.crops.length ? '<h3>Культури</h3>' + crops(t) : ''}
     <h3>На плані</h3><div class="list">${P.objects.filter(k => !k.parentId).map(k => item(k.id, colorOf(k), k.name, sizeOf(k), 1)).join('') || '<p class="dim">Поки порожньо. Додайте перший об’єкт із панелі «Об’єкти».</p>'}</div>
@@ -438,7 +495,7 @@ function renderPanel() {
   panelFrame = requestAnimationFrame(() => {
     panelFrame = 0; if (!P) return;
     fill($('panel'), panelHTML()); fill($('layers'), layersHTML());
-    fill($('palette'), Object.entries(TYPES).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace}" style="--c:${LAYER_COLOR[t.layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
+    fill($('palette'), Object.entries(TYPES).map(([k, t]) => `<button data-add="${k}" aria-pressed="${k === 'pipe' && !!trace && !trace.ruler}" style="--c:${LAYER_COLOR[t.layer]}">${svg(ICON[k])}${t.name}</button>`).join(''));
   });
 }
 const LIM = { w: [.1, 1000], h: [.1, 1000], x: [-1000, 1000], y: [-1000, 1000], pw: [1, 1000], ph: [1, 1000], north: [0, 360], rowSpacing: [.02, 10], holeSpacing: [.02, 10],  m0: [0, 10], m1: [0, 10], m2: [0, 10], m3: [0, 10], mall: [0, 10], cx: [-1000, 1000], cy: [-1000, 1000], diam: [.1, 1000], volume: [0, 1e6], sflow: [0, 1e5], supply: [1, 1e6], minutes: [1, 1440], reserve: [0, 100], mower: [10, 500], dstep: [5, 1000], dflow: [0, 1000], devery: [1, 20], plantsPerHole: [1, 100], direction: [0, 180], offsetRow: [-10, 10], offsetHole: [-10, 10] };
@@ -450,13 +507,20 @@ $('panel').addEventListener('change', e => {
   const k = e.target.dataset.k; if (!k) return;
   const o = PLANT.has(k) && plant() || /^(m\d|mall|drip|dstep|dflow|devery|dside)$/.test(k) ? plant() : get();
   if (k === 'supply' && !e.target.value.trim()) return edit(() => { P.water.supply = null; });
+  const sh = /^(px|py|side)(\d+)$/.exec(k);
+  if (sh) {
+    const v = parseNum(e.target.value), i = +sh[2]; let l = M.plotPoly(P).map(q => [...q]);
+    if (!(sh[1] === 'side' ? v >= .1 && v <= 1000 : v >= -1000 && v <= 1000)) toast('Введіть число від 0,1 до 1000');
+    else { if (sh[1] === 'side') l = M.setSide(l, i, v); else l[i][sh[1] === 'px' ? 0 : 1] = v; reshape(l); }
+    return renderPanel();
+  }
   if (LIM[k]) {
     const v = parseNum(e.target.value), [lo, hi] = LIM[k];
     if (!(v >= lo && v <= hi) || (INT.has(k) && !Number.isInteger(v))) {
       toast(`Введіть ${INT.has(k) ? 'ціле ' : ''}число від ${nf(lo)} до ${nf(hi)}`); return renderPanel();
     }
     return edit(() => {
-      if (k === 'north') P.plot.north = v; else if (k === 'pw') P.plot.w = round(v); else if (k === 'ph') P.plot.h = round(v);
+      if (k === 'north') P.plot.north = v; else if (k === 'pw' || k === 'ph') { const a = k === 'pw' ? 0 : 1, was = a ? P.plot.h : P.plot.w; if (P.plot.outline) M.setOutline(P, P.plot.outline.map(q => q.map((c, j) => j === a ? c * v / was : c))); else P.plot[a ? 'h' : 'w'] = round(v); }
       else if ('wh'.includes(k)) M.setRect(P, o, { ...M.absRect(P, o), [k]: v });
       else if ('xy'.includes(k)) { const u = M.origin(P, o); M.setRect(P, o, { ...M.absRect(P, o), [k]: v + u[k] }); M.reparent(P, o); }
       else if (/^m\d$/.test(k)) o.margins[+k[1]] = round(v, 4); else if (k === 'mall') o.margins = M.same(round(v, 4));
@@ -493,7 +557,7 @@ const dlgs = {
     <div class="acts">${btn('copy', 'Копіювати як текст')}${btn('paste', 'Вставити текст')}</div>
     <h3>Проєкти в цьому браузері</h3><div class="list">${store.list().map(p => `<button data-a="load" data-id="${esc(p.id)}" ${p.id === P.id ? 'disabled' : ''}><span>${esc(p.name)}</span><small>${p.id === P.id ? 'відкрито' : 'відкрити'}</small></button>`).join('') || '<p class="dim">Браузер не дозволяє зберігати дані. Користуйтеся файлами.</p>'}</div>
     <div class="acts">${btn('new', 'Нова ділянка', 'main')}${btn('sample', 'Приклад')}</div><div class="acts">${btn('askdel', 'Видалити цей проєкт', 'del')}${btn('x', 'Закрити')}</div>`,
-  new: () => `${head('Нова ділянка')}${txt('nname', 'Назва', 'Мій город')}<div class="row">${num('nw', 'Ширина', 50)}${num('nh', 'Довжина', 100)}${num('ny', 'Сезон', new Date().getFullYear() + (new Date().getMonth() > 8), 'рік')}</div><div class="acts">${btn('create', 'Створити', 'main')}${btn('x', 'Скасувати')}</div>`,
+  new: () => `${head('Нова ділянка')}${txt('nname', 'Назва', 'Мій город')}<div class="row">${num('nw', 'Ширина', 50)}${num('nh', 'Довжина', 100)}${num('ny', 'Сезон', new Date().getFullYear() + (new Date().getMonth() > 8), 'рік')}</div><div class="acts">${btn('create', 'Створити', 'main')}${btn('map', 'Обвести на мапі')}${btn('x', 'Скасувати')}</div>`,
   season: () => `${head('Новий сезон')}<p class="dim">Грядки й теплиці спільні для всіх сезонів, посадки в кожному свої.</p><div class="row">${num('sy', 'Рік', Math.max(...P.seasons.map(s => s.year)) + 1, 'рік')}</div><div class="acts">${btn('seasonCopy', 'Скопіювати посадки', 'main')}${btn('seasonEmpty', 'Почати з порожніх грядок')}${btn('x', 'Скасувати')}</div>`,
   paste: () => `${head('Вставити проєкт')}<label class="f full">Текст із «Копіювати як текст»<textarea id="ptext"></textarea></label><div class="acts">${btn('dopaste', 'Відкрити', 'main')}${btn('x', 'Скасувати')}</div>`,
   text: () => `${head('Текст проєкту')}<p class="dim">Скопіюйте все й збережіть, наприклад, у Нотатках.</p><textarea id="otext" readonly aria-label="Текст проєкту">${esc(JSON.stringify(P))}</textarea><div class="acts">${btn('copy', 'Копіювати', 'main')}${btn('x', 'Закрити')}</div>`,
@@ -517,6 +581,7 @@ async function doSave() {
   if (r === 'unavailable') dialog('text');
 }
 const dActs = {
+  map: openMap,
   x: () => $('dlg').close(), save: () => { $('dlg').close(); doSave(); }, open: () => $('file').click(), paste: () => dialog('paste'), new: () => dialog('new'), askdel: () => dialog('askdel'),
   copy: async () => { try { await navigator.clipboard.writeText(JSON.stringify(P)); $('dlg').close(); toast('Скопійовано'); } catch { if (!$('otext')) dialog('text'); $('otext').select(); } },
   dopaste: () => load($('ptext').value),
@@ -540,7 +605,7 @@ $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) return $('d
 $('dlg').addEventListener('change', e => { if (e.target.id === 'f-dname') edit(() => { P.name = e.target.value.trim() || P.name; }); });
 $('file').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) f.size > 2e7 ? toast('Файл завеликий') : load(await f.text()); });
 
-for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => { tab = 'plan'; select(null); if (W < 700) document.querySelector('main').classList.remove('shut'); fit(); }, undo: () => travel(undo, redo), redo: () => travel(redo, undo), pick: () => setHand(false), hand: () => setHand(true), pipeok: () => endTrace(true), pipeno: () => endTrace(false), zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), fit: () => fit() })) $(id).addEventListener('click', f);
+for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => { tab = 'plan'; select(null); if (W < 700) document.querySelector('main').classList.remove('shut'); fit(); }, undo: () => travel(undo, redo), redo: () => travel(redo, undo), pick: () => setHand(false), hand: () => setHand(true), ruler: () => setRuler(!trace?.ruler), pipeok: () => endTrace(true), pipeno: () => endTrace(false), zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), fit: () => fit() })) $(id).addEventListener('click', f);
 $('grid').addEventListener('change', () => refresh(false)); $('snapon').addEventListener('change', () => { $('snap').disabled = !$('snapon').checked; });
 $('palette').addEventListener('click', e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); });
 function fold(hide) {

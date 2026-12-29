@@ -64,6 +64,34 @@ export function clipLine(planes, px, py, dx, dy) {
   return t1 - t0 >= -2 * EPS ? [t0, t1] : null;
 }
 
+/** Точка всередині довільного простого контуру або ближче ніж e до межі. */
+export function inPoly([x, y], poly, e = 1e-3) {
+  let c = false;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    if (dist([x, y], nearest([x, y], a, b)) <= e) return true;
+    if ((a[1] > y) !== (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) c = !c;
+  }
+  return c;
+}
+/** Площа перетину довільного простого контуру з опуклим (зайві ребра відсікання взаємно гасяться). */
+export const commonArea = (poly, convex) => area(clip(poly, halfPlanes(convex)));
+/** Контур без самоперетинів і без повторних вершин. */
+export function simple(p) {
+  const n = p.length, side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % n]; if (dist(a, b) < .01) return false;
+    for (let j = i + 1; j < n; j++) {
+      const c = p[j], d = p[(j + 1) % n];
+      if (j === i + 1) { if (dist(d, nearest(d, a, b)) < 1e-6) return false; continue; }
+      if ((j + 1) % n === i) { if (dist(c, nearest(c, a, b)) < 1e-6) return false; continue; }
+      if (side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b)) return false;
+      if (dist(c, nearest(c, a, b)) < 1e-6 || dist(a, nearest(a, c, d)) < 1e-6) return false;
+    }
+  }
+  return n > 2;
+}
+
 /** Перетин двох прямокутників {x,y,w,h}: площа накладання без урахування дотику. */
 export function overlapArea(a, b) {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
@@ -85,9 +113,9 @@ export const lineLength = pts => segments(pts).reduce((s, [a, b]) => s + dist(a,
 
 /**
  * Видима площа кожного прямокутника, коли пізніші лежать поверх попередніх.
- * Нічого не рахується двічі; усе поза bounds відкидається. Повертає масив площ.
+ * Нічого не рахується двічі; усе поза bounds (і поза контуром poly, якщо він є) відкидається.
  */
-export function visibleAreas(rects, bounds) {
+export function visibleAreas(rects, bounds, poly = null) {
   const cut = rects.map(r => {
     const x0 = Math.max(r.x, bounds.x), y0 = Math.max(r.y, bounds.y);
     return [x0, y0, Math.max(x0, Math.min(r.x + r.w, bounds.x + bounds.w)), Math.max(y0, Math.min(r.y + r.h, bounds.y + bounds.h))];
@@ -97,6 +125,16 @@ export function visibleAreas(rects, bounds) {
   const n = xs.length, top = new Int32Array(n * ys.length).fill(-1);
   cut.forEach((c, k) => { for (let j = iy.get(c[1]); j < iy.get(c[3]); j++) top.fill(k, j * n + ix.get(c[0]), j * n + ix.get(c[2])); });
   const out = rects.map(() => 0);
+  if (poly) { // стовпчик контуру ріжемо на суцільні шматки одного власника
+    for (let i = 0; i + 1 < n; i++) {
+      const strip = clip(poly, [{ nx: 1, ny: 0, c: xs[i] }, { nx: -1, ny: 0, c: -xs[i + 1] }]); if (!strip.length) continue;
+      for (let j = 0; j + 1 < ys.length;) {
+        const k = top[j * n + i]; let e = j + 1; while (e + 1 < ys.length && top[e * n + i] === k) e++;
+        if (k >= 0) out[k] += area(clip(strip, [{ nx: 0, ny: 1, c: ys[j] }, { nx: 0, ny: -1, c: -ys[e] }])); j = e;
+      }
+    }
+    return out;
+  }
   for (let j = 0; j + 1 < ys.length; j++) for (let i = 0; i + 1 < n; i++) { const k = top[j * n + i]; if (k >= 0) out[k] += (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]); }
   return out;
 }
