@@ -39,7 +39,9 @@ export function corners(p, v) {
 /** Тіні зливаються в один шар на окремому полотні, щоб накладання не темнішали. */
 let veil = null;
 function shade(ctx, p, sun, { W, H, dpr, v }) {
-  if (sun.alt <= 0) { ctx.fillStyle = '#1c2740'; ctx.globalAlpha = .42; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; return; }
+  const dark = .42 * Math.min(1, Math.max(0, (3 - sun.alt) / 9)), low = Math.min(1, sun.alt / 4); // сутінки й тіні біля обрію змінюються плавно
+  if (dark) { ctx.fillStyle = '#1c2740'; ctx.globalAlpha = dark; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  if (sun.alt <= 0) return;
   veil ||= document.createElement('canvas'); if (veil.width !== ctx.canvas.width || veil.height !== ctx.canvas.height) { veil.width = ctx.canvas.width; veil.height = ctx.canvas.height; }
   const c = veil.getContext('2d'), k = v.s * dpr, list = shadows(p, sun), lay = (soft, alpha) => {
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, veil.width, veil.height); c.setTransform(k, 0, 0, k, -v.x * k, -v.y * k); c.fillStyle = c.strokeStyle = '#1f2a3a';
@@ -49,7 +51,7 @@ function shade(ctx, p, sun, { W, H, dpr, v }) {
       else { c.lineWidth = Math.min(.2, s.b * .15); c.moveTo(...s.stem[0]); c.lineTo(...s.stem[1]); c.stroke(); c.beginPath(); c.ellipse(s.at[0], s.at[1], s.a, s.b, s.turn, 0, 7); c.fill(); }
     }
     if (!soft) for (const s of list) if (s.solid) c.clearRect(s.base.x, s.base.y, s.base.w, s.base.h); // дахи освітлені
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(veil, 0, 0); ctx.restore();
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha * low; ctx.drawImage(veil, 0, 0); ctx.restore();
   };
   lay(false, .4); if (list.some(s => s.soft)) lay(true, .12);
 }

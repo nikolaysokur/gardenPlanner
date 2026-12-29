@@ -33,7 +33,7 @@ let gar = { name: 'Яблуня', stagger: false }; const garSet = n => { const 
 const sun = { on: false, m: 6, d: 15, t: 600 }; let sunPlay = 0;
 /** Місце: з прив'язки до мапи, інакше середина України. Час: годинник цього пристрою. */
 const place = () => P.plot.geo?.at || [49, 31.5];
-const sunDate = t => new Date(P.seasons.find(s => s.id === P.activeSeasonId).year, sun.m - 1, sun.d, 0, t);
+const sunDate = t => new Date(P.seasons.find(s => s.id === P.activeSeasonId).year, sun.m - 1, sun.d, 0, 0, t * 60);
 const sunNow = () => sunAt(...place(), sunDate(sun.t));
 const get = () => M.byId(P, sel);
 /** Посадка, яку редагує панель: вибрана секція або єдина секція вибраної грядки. */
@@ -114,13 +114,25 @@ function holesNear(a, b) {
 function paintMark(keys, off) {
   const s = M.byId(P, mark.id), k = new Set(keys); s.marks.forEach(m => { if (m.at.some(q => k.has(q))) m.at = m.at.filter(q => !k.has(q)); }); if (!off) s.marks[mark.i].at.push(...k);
 }
-const hhmm = t => t === null ? '—' : `${Math.floor(t / 60)}:${String(Math.round(t) % 60).padStart(2, '0')}`;
+const hhmm = t => t === null ? '—' : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+let sunDay = {};
 function sunBar() {
-  $('sunbar').hidden = !sun.on; $('sun').setAttribute('aria-pressed', String(sun.on)); if (!sun.on) { clearInterval(sunPlay); sunPlay = 0; return; }
-  const y = sunDate(0).getFullYear(), days = new Date(y, sun.m, 0).getDate(); sun.d = Math.min(sun.d, days); $('sund').max = days; $('sunm').value = sun.m; $('sund').value = sun.d; $('sunt').value = sun.t; $('sunclock').textContent = hhmm(sun.t); $('sunrun').textContent = sunPlay ? 'Стоп' : W < 700 ? 'День' : 'Показати день';
-  const l = dayLight(...place(), t => sunDate(t)), s = sunNow();
+  $('sunbar').hidden = !sun.on; $('sun').setAttribute('aria-pressed', String(sun.on)); if (!sun.on) { cancelAnimationFrame(sunPlay); sunPlay = 0; return; }
+  const y = sunDate(0).getFullYear(), days = new Date(y, sun.m, 0).getDate(); sun.d = Math.min(sun.d, days); $('sund').max = days; $('sunm').value = sun.m; $('sund').value = sun.d; $('sunt').value = sun.t; $('sunclock').textContent = hhmm(sun.t); $('sunrun').setAttribute('aria-label', sunPlay ? 'Пауза' : 'Показати добу'); $('sunrun').title = sunPlay ? 'Пауза' : 'Показати добу'; $('sunrun').dataset.on = sunPlay ? '1' : '';
+  const key = [...place(), y, sun.m, sun.d].join(); if (sunDay.key !== key) sunDay = { key, ...dayLight(...place(), t => sunDate(t)) };
+  const l = sunDay, s = sunNow();
   $('suninfo').textContent = `Схід ${hhmm(l.up)}, захід ${hhmm(l.down)}. ${s.alt > 0 ? `Сонце ${nf(s.alt, 0)}° над обрієм` : 'Сонце за обрієм'}${P.plot.geo ? '' : '. Місце приблизне: обведіть ділянку на мапі'}`;
 }
+/** Таймлапс: рівно одна доба від поточної години. День іде близько 80 хв за секунду, глибока ніч утричі швидше. */
+function sunStart() {
+  let left = 1440, was = performance.now();
+  const step = now => {
+    const go = Math.min(left, Math.min(100, Math.max(0, now - was)) / 1000 * (sunNow().alt < -6 ? 240 : 80)); was = now; left -= go; sun.t = (sun.t + go) % 1440;
+    sunPlay = left > 1e-6 ? requestAnimationFrame(step) : 0; if (!sunPlay) sun.t = Math.round(sun.t) % 1440; sunBar(); paint();
+  };
+  sunPlay = requestAnimationFrame(step); sunBar();
+}
+function sunStop() { cancelAnimationFrame(sunPlay); sunPlay = 0; sun.t = Math.floor(sun.t); sunBar(); paint(); }
 const sunSet = o => { Object.assign(sun, o); sunBar(); refresh(false); };
 function fit(content = false) {
   let r = { x: 0, y: 0, w: P.plot.w, h: P.plot.h }; const far = shaping ? [] : P.objects.filter(o => M.outside(P, o)).map(o => M.absRect(P, o));
@@ -571,6 +583,10 @@ function waterHTML() {
 }
 /** «1 год 25 хв»; до пів години з точністю до хвилини, довше до 5 хвилин. */
 const hm = m => { const t = m < 30 ? Math.max(1, Math.round(m)) : Math.round(m / 5) * 5; return t < 60 ? `${t} хв` : `${Math.floor(t / 60)} год${t % 60 ? ` ${t % 60} хв` : ''}`; };
+/** Час покосу одразу на вкладці «Ділянка». */
+function mowCard(s) {
+  return `<div class="card mow"><p>Один покіс, орієнтовно</p>${s.total > 1e-6 ? `<b>${hm(M.mowTime(P, s.total).total)}</b><div><span>Площа покосу</span><strong>${m2(s.total)}</strong></div>` : '<p class="dim">Косити поки нічого. Додайте на план газон або виберіть основу ділянки «Газон» чи «Трава».</p>'}<div class="acts">${btn('tab', s.total > 1e-6 ? 'Косарка й розрахунок' : 'Вибрати основу ділянки', '', 'mow')}</div></div>`;
+}
 function mowHTML() {
   const s = M.surfaces(P), T = M.mowTime(P, s.total), W2 = P.mowing, K = MOWERS[W2.model], long = a => a > 1e-6 ? ` · ${hm(M.mowTime({ ...P, mowing: { ...W2, bag: 0 } }, a).total)}` : '', part = (t, l, sum) => l.length ? `<h3>${t}: ${m2(sum)}</h3><div class="list">${l.map(r => r.id ? item(r.id, MATERIALS[r.material].color, r.name, m2(r.area) + long(r.area), 1) : `<button disabled style="opacity:1"><i class="sq" style="background:${MATERIALS[r.material].color}"></i><span>${r.name}</span><small>${m2(r.area)}${long(r.area)}</small></button>`).join('')}</div>` : '';
   const by = {}; s.rows.forEach(r => { if (!MATERIALS[r.material].mow && r.type !== 'base') by[r.material] = (by[r.material] || 0) + r.area; });
@@ -605,7 +621,7 @@ function thingHTML(o) {
   const surf = o.material ? M.surfaces(P).rows.find(k => k.id === o.id) : null;
   const sub = o.type === 'pipe' ? `Довжина ${nf(lineLength(o.points))} м` : M.isRound(o) ? (o.type === 'tree' || o.type === 'bush' ? `Радіус крони ${nf(o.w / 2)} м` : o.type === 'sprinkler' ? `Радіус поливу ${nf(o.w / 2)} м` : T.name) : o.type === 'note' ? 'Підпис на плані' : `${o.type === 'building' ? BUILDINGS[o.kind].name : T.layer === 'covers' ? 'Покриття' : T.name}, ${nf(o.w * o.h)} м²`;
   return `<div data-view="o${o.id}">${title(colorOf(o), o.name, sub, g ? top : '')}
-  ${surf ? `<p>Вільна площа: <b>${m2(surf.area)}</b>${MATERIALS[o.material].mow ? ', входить у покос' : ''}</p>` : ''}${water && !water.wet ? '<div class="list warn"><button disabled style="opacity:1"><span>Немає води: доведіть трубу до бака, крана або іншої труби</span></button></div>' : ''}${warnBox(new Set([o.id]))}
+  ${surf ? `<p>Вільна площа: <b>${m2(surf.area)}</b>${MATERIALS[o.material].mow && surf.area > 1e-6 ? `. Косити <b>${hm(M.mowTime(P, surf.area).total)}</b>` : ''}</p>` : ''}${water && !water.wet ? '<div class="list warn"><button disabled style="opacity:1"><span>Немає води: доведіть трубу до бака, крана або іншої труби</span></button></div>' : ''}${warnBox(new Set([o.id]))}
   ${o.type === 'tree' || o.type === 'bush' ? `<label class="f full">Вид<select id="f-species" data-k="species"><option value="">Інше, вписати назву</option>${kindOpts(fruitByName(o.name)?.name, o.type)}</select></label>` : ''}${txt('name', o.type === 'note' ? 'Текст' : 'Назва', o.name).replace('<input', o.type === 'tree' || o.type === 'bush' ? '<input list="plants"' : '<input')}
   ${M.outside(P, o) ? '<p class="dim">За межами ділянки: лише дає тінь, в урожай і підсумки не входить.</p>' : o.type === 'tree' || o.type === 'bush' ? varField(o, 'Сорт') + (plantYield(P, o) ? `<p style="margin-top:10px">Урожай з дорослої рослини: <b>${range(plantYield(P, o))}</b> на рік</p>` : '') + varBox(o) : ''}
   <div class="row">${o.material ? pickr('material', 'Матеріал', MATERIALS, o.material) : ''}${o.type === 'building' ? pickr('kind', 'Вид', BUILDINGS, o.kind) : ''}${o.type === 'tank' ? pickr('shape', 'Форма', TANKS, o.shape) + num('volume', 'Об’єм', o.volume, 'л') : ''}${o.type === 'sprinkler' ? num('sflow', 'Витрата', o.flow, 'л/год') : ''}${o.type === 'tank' ? pickr('out', 'Вихід', TANK_OUT, o.out || (o.shape === 'cube' ? 's60' : 'bsp')) : ''}${o.type === 'tap' ? pickr('size', 'Різьба крана', threadOpts, o.size || '3/4') + pickr('gender', 'Яка різьба', { m: 'Зовнішня (ЗР)', f: 'Внутрішня (ВР)' }, o.gender || 'm') : ''}</div>${o.type === 'pipe' ? pipeFields(o) : o.type === 'part' ? partFields(o) : ''}
@@ -665,10 +681,10 @@ function panelHTML() {
   if (!o && tab === 'water') return waterHTML();
   if (!o && tab === 'mow') return mowHTML();
   if (!o) {
-    const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline, wild = M.surfaces(P).wild;
+    const t = M.stats(P), a = M.plotArea(P), own = P.plot.outline, cover = M.surfaces(P), wild = cover.wild;
     return `<div data-view="home">${tabs()}<h2>Ділянка ${own ? `${nf(a / 100, 1)} сот.` : `${nf(P.plot.w)} × ${nf(P.plot.h)} м`}</h2><p class="dim">${nf(a, own ? 0 : 2)} м², або ${nf(a / 100)} ${Number.isInteger(a / 100) ? plural(a / 100, 'сотка', 'сотки', 'соток') : 'сотки'}. Грядки займають ${nf(t.bedArea, 1)} м².${wild ? ` Необроблено ${nf(wild, 1)} м².` : ''}${[['tree', 'Дерев'], ['bush', 'Кущів']].map(([k, n]) => { const c = P.objects.filter(q => q.type === k && !M.outside(P, q)).length; return c ? ` ${n}: ${c}.` : ''; }).join('')}</p>
     <div class="row">${num('pw', own ? 'Найбільша ширина' : 'Ширина', P.plot.w)}${num('ph', own ? 'Найбільша довжина' : 'Довжина', P.plot.h)}${num('north', 'Північ від верху', P.plot.north, '°')}</div>
-    <div class="acts">${btn('map', P.plot.geo ? 'Змінити на мапі' : 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}
+    <div class="acts">${btn('map', P.plot.geo ? 'Змінити на мапі' : 'Обвести на мапі', 'main')}${btn('shape', shaping ? 'Готово' : 'Змінити форму', shaping ? 'main' : '')}</div>${shaping ? shapeHTML() : ''}${mowCard(cover)}
     <div class="row"><label class="f">Сезон<select id="f-season" data-k="season">${P.seasons.map(s => `<option value="${s.id}" ${s.id === P.activeSeasonId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label><div class="f">&nbsp;${btn('season', 'Новий сезон')}</div></div>
     ${big(t.holes, t.plants)}${warnBox()}${t.crops.length ? '<h3>Культури</h3>' + crops(t) : ''}${harvestHTML()}
     ${notesHTML()}<h3>На плані</h3><div class="list">${planList()} || '<p class="dim">Поки порожньо. Додайте перший об’єкт із панелі «Об’єкти».</p>'}</div>
@@ -907,11 +923,8 @@ for (const [id, f] of Object.entries({ menu: () => dialog('menu'), plot: () => {
 $('sunm').innerHTML = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень'].map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
 $('sun').addEventListener('click', () => { if (!sun.on && W < 700) { if (!document.querySelector('main').classList.contains('shut')) $('grip').click(); } sunSet({ on: !sun.on }); if (sun.on) toast('Тінь приблизна: рівна земля, висоти з панелі об’єктів'); });
 $('sunx').addEventListener('click', () => sunSet({ on: false })); $('sunm').addEventListener('change', e => sunSet({ m: +e.target.value }));
-$('sund').addEventListener('change', e => sunSet({ d: Math.max(1, Math.round(+e.target.value) || 1) })); $('sunt').addEventListener('input', e => sunSet({ t: +e.target.value }));
-$('sunrun').addEventListener('click', () => {
-  if (sunPlay) { clearInterval(sunPlay); sunPlay = 0; return sunBar(); }
-  const l = dayLight(...place(), t => sunDate(t)), a = Math.ceil((l.up ?? 0) / 10) * 10, b = l.down ?? 1430; sun.t = a; sunPlay = setInterval(() => { if (sun.t + 10 > b) { clearInterval(sunPlay); sunPlay = 0; return sunBar(); } sunSet({ t: sun.t + 10 }); }, 90); sunBar(); refresh(false);
-});
+$('sund').addEventListener('change', e => sunSet({ d: Math.max(1, Math.round(+e.target.value) || 1) })); $('sunt').addEventListener('input', e => { const t = +e.target.value; if (sunPlay) sunStop(); sunSet({ t }); });
+$('sunrun').addEventListener('click', () => sunPlay ? sunStop() : sunStart());
 $('pipesel').addEventListener('change', e => { if (mark) { mark.i = +e.target.value; refresh(); } else { const n = stamp.n; setStamp(FRUIT.find(k => k.name === e.target.value)); stamp.n = 0; } });
 $('grid').addEventListener('change', () => refresh(false)); $('snapon').addEventListener('change', () => { $('snap').disabled = !$('snapon').checked; });
 $('palette').addEventListener('click', e => { const b = e.target.closest('[data-add]'); if (b) add(b.dataset.add); });
